@@ -1,0 +1,12 @@
+{
+  "name": "Radar SECOP",
+  "short_name": "Radar SECOP",
+  "description": "Procesos de SECOP II priorizados para tu perfil, alertas y análisis documental.",
+  "lang": "es-CO",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F1F3F8",
+  "theme_color": "#14389F",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
