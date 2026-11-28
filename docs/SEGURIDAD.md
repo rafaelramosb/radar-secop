@@ -24,12 +24,15 @@
 | Clickjacking y cabeceras | `frame-ancestors 'none'`, `X-Frame-Options DENY`, HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP (Vercel); CSP también en `<meta>` para hosts estáticos |
 | CORS | Lista de orígenes permitidos (Vercel del proyecto, GitHub Pages del dueño, localhost) más `ALLOWED_ORIGINS` |
 | Eliminación de cuenta | Requiere escribir ELIMINAR; borra archivos de Storage y el usuario (cascada en todas las tablas) |
+| Oferta | El cliente no puede escribir `offer_status` ni `estimate` (sin permiso de columna); solo la RPC `offer_action` con verificación de dueño, motivo o nombre del aprobador y transición válida (por aprobar → aprobada → presentada). Una oferta presentada no se puede descartar. Radar nunca recibe credenciales de SECOP II ni envía ofertas |
+| Revisión con IA | `ai_screenings` solo la escribe el servidor; el usuario solo lee las suyas. Las descripciones de procesos y el perfil se envían como datos sin autoridad |
+| Código desplegado | Las funciones cargadas desde GitHub se fijan a un SHA de commit (inmutable), no a una rama |
 | Contraseñas | Mínimo 10 caracteres con letras y números; registro mediante función con límites de uso |
 
 ## Pendientes recomendados para el dueño
 
 - Configurar SMTP propio en Supabase Auth (Resend, SES, etc.) para recuperación de contraseña a cualquier correo; el SMTP por defecto solo envía a miembros del equipo.
 - Activar *Leaked password protection* en Auth (plan Pro).
-- Cargar `ANTHROPIC_API_KEY` como secreto de funciones para el análisis con IA.
+- La clave `ANTHROPIC_API_KEY` ya está configurada como secreto de funciones; rótala desde la consola de Anthropic si se expone.
 - Si se publica en un dominio propio, agregarlo a `ALLOWED_ORIGINS` y a la URL del sitio en Auth.
 - Revisar periódicamente los asesores de seguridad de Supabase (hoy solo señalan las dos RPC SECURITY DEFINER, intencionales).

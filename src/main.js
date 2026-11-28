@@ -138,6 +138,16 @@ async function start(session) {
 
 onChange(paintBadges);
 window.addEventListener('hashchange', route);
+// Pulsar el enlace de la sección en la que ya estás la vuelve a cargar (datos frescos).
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-route]');
+  if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); renderedHash = null; route(); }
+});
+// Cerrar la ficha de un proceso refresca la sección para reflejar decisiones, análisis y ofertas.
+window.addEventListener('radar:sheet-closed', () => {
+  const key = location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (['analisis', 'seguimiento', 'inicio'].includes(key)) { renderedHash = null; route(); }
+});
 setInterval(() => { if (state.user && document.visibilityState === 'visible') refreshCounts().catch(() => {}); }, 60000);
 
 sb.auth.onAuthStateChange((event, session) => {

@@ -126,6 +126,7 @@ export function estimateViability(row, profile = {}, now = Date.now()) {
   if (days !== null && days < 2 && days > 0) risks.push('Cierra en menos de 2 días: queda poco tiempo para preparar la oferta.');
   if (days !== null && days <= 0) blockers.push('El plazo de recepción de ofertas ya venció.');
   factors.push({ name: 'Tiempo para preparar', points: t, max: 10 });
+  if (/observaciones|manifestacion de interes|borrador/.test(normalize(row?.fase))) risks.push(`El proceso está en la fase «${row.fase}»: todavía no se reciben ofertas; revisa el cronograma.`);
 
   // 6. Modalidad y competencia (5)
   factors.push({ name: 'Modalidad y competencia', points: m.points, max: 5, note: m.note });

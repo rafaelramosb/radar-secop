@@ -160,7 +160,7 @@ export async function render(view, { mode }) {
   function paintPool() {
     const st = poolStats;
     const page = pool.slice(f.offset, f.offset + PAGE_SIZE);
-    $('#s-count').textContent = st.eligible ? `${st.eligible} proceso${st.eligible === 1 ? '' : 's'} afín${st.eligible === 1 ? '' : 'es'} a tu catálogo` : 'Ningún proceso vigente afín a tu catálogo hoy';
+    $('#s-count').textContent = st.eligible ? `${st.eligible} proceso${st.eligible === 1 ? ' afín' : 's afines'} a tu catálogo` : 'Ningún proceso vigente afín a tu catálogo hoy';
     $('#s-meta').textContent = `· entre ${st.total.toLocaleString('es-CO')} vigentes · ${st.keyword} coincidencias solo por palabra clave${st.hidden ? ` · ${st.hidden} descartados ocultos` : ''}`;
     const advice = !st.eligible ? `<div class="note warn" style="margin-bottom:10px"><b>Hoy ningún proceso vigente corresponde a tu catálogo.</b> Radar exige que el objeto exprese una necesidad que tú ofreces. Para encontrar más oportunidades: describe el alcance de cada producto (la descripción también cuenta), agrega servicios relacionados que sí prestas —por ejemplo «Desarrollo de software a la medida», «Implementación de sistemas de información», «Mesa de ayuda»— y crea una alerta: Radar revisa cada hora los procesos nuevos. <a href="#/mi-perfil">Ajustar catálogo</a></div>` : '';
     results.innerHTML = advice + (page.length ? page.map(({ row, aff, est }) => processCard(row, {
@@ -198,5 +198,8 @@ export async function render(view, { mode }) {
     try { const r = await fn('sync-secop', { action: 'scan' }); toast(`Alerta creada · ${r.newNotifications} avisos nuevos en tu bandeja`); } catch (err) { toastError(err); }
   });
 
+  // Al cerrar una ficha se repintan las tarjetas con el estado actualizado de los casos (sin volver a consultar).
+  const onClosed = () => { if (!document.body.contains(results)) { window.removeEventListener('radar:sheet-closed', onClosed); return; } if (pool) run(f.offset); else if (rows.length) paint(); };
+  window.addEventListener('radar:sheet-closed', onClosed);
   run(f.offset || 0);
 }

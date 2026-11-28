@@ -37,6 +37,8 @@ function ensureDialog() {
   dlg.addEventListener('close', () => {
     clearTimeout(pollTimer); clearTimeout(estTimer); ctx = null;
     if (location.hash.startsWith('#/proceso/')) history.replaceState(null, '', '#/' + (sessionStorage.getItem('radar:lastRoute') || 'inicio'));
+    // Las listas abiertas reflejan lo que cambió en la ficha (estado del caso, oferta, descarte).
+    loadCases().finally(() => window.dispatchEvent(new CustomEvent('radar:sheet-closed')));
   });
   return dlg;
 }
@@ -323,7 +325,7 @@ function paintCase() {
     ${sup.length ? `<div class="stack"><div class="sec-title" style="margin:0">Soportes de la empresa (${sup.length})</div><div class="scroll-x"><table class="t"><tbody>${sup.map((x) => `<tr><td style="overflow-wrap:anywhere">${esc(x.filename)}</td><td class="small muted">${esc(x.requirement_key ? 'Para: ' + x.requirement_key : 'Soporte general')}</td><td><span class="tag ${(SRC_STATUS[x.read_status] || [])[1] || ''}">${esc((SRC_STATUS[x.read_status] || [x.read_status])[0])}</span></td><td>${closed ? '' : `<button class="icon-btn" data-deldoc="${x.id}" aria-label="Eliminar" title="Eliminar">${icon('trash')}</button>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
 
     <div class="stack"><div class="sec-title" style="margin:0">Decisión de la empresa</div>
-      ${closed ? '<div class="note bad">El caso está cerrado como no viable por decisión empresarial. Se conserva el dictamen.</div>' : `<div class="row"><button class="btn" data-decide="continue" type="button">Continuar / actualizar</button><button class="btn" data-decide="pause" type="button" ${c.status === 'paused' ? 'disabled' : ''}>Pausar</button><button class="btn danger" data-decide="discard" type="button">Marcar no viable</button></div>`}
+      ${closed ? '<div class="note bad">El caso está cerrado como no viable por decisión empresarial. Se conserva el dictamen.</div>' : c.offer_status === 'submitted' ? '<div class="note ok">La oferta ya fue presentada: el caso queda en seguimiento.</div>' : `<div class="row"><button class="btn" data-decide="continue" type="button">Continuar / actualizar</button><button class="btn" data-decide="pause" type="button" ${c.status === 'paused' ? 'disabled' : ''}>Pausar</button><button class="btn danger" data-decide="discard" type="button">Marcar no viable</button></div>`}
       ${ctx.decisions.length ? `<ul class="small" style="margin:0;padding-left:18px">${ctx.decisions.map((d) => `<li><b>${esc({ continue: 'Continuar', pause: 'Pausa', discard: 'No viable', prepare_offer: 'Borradores preparados', approve_offer: 'Oferta aprobada', submit_offer: 'Oferta presentada', withdraw_offer: 'Oferta retirada' }[d.action] || d.action)}</b> · ${esc(fmtDateTime(d.created_at))}: ${esc(d.reason)}</li>`).join('')}</ul>` : ''}
     </div>`;
 

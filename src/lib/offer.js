@@ -41,7 +41,7 @@ export function kitSteps({ caseRow, report, link }) {
   return [
     { title: 'Ingresa a SECOP II con tu cuenta de proveedor', detail: 'https://community.secop.gov.co · Radar no usa ni guarda tus credenciales.' },
     { title: `Abre el proceso ${ref(row, caseRow)}`, detail: link?.url ? `Enlace directo: ${link.url}` : `Búscalo por referencia en «Buscar procesos» (${row.entidad || ''}).` },
-    { title: 'Confirma fase, cronograma y adendas', detail: `Cierre registrado: ${fmtDateTime(row.fecha_de_recepcion_de)}. Verifica la hora exacta y que no haya adendas posteriores a tu análisis.` },
+    { title: 'Confirma fase, cronograma y adendas', detail: `Cierre registrado: ${fmtDateTime(row.fecha_de_recepcion_de)} · verifica la hora exacta y que no haya adendas posteriores a tu análisis.` },
     { title: 'Crea la oferta y diligencia el cuestionario', detail: 'En «Mis procesos» pulsa «Presentar oferta». Responde cada pregunta del cuestionario con el documento correspondiente.' },
     { title: 'Adjunta los documentos en el orden del pliego', detail: [
       'Carta de presentación firmada (borrador 1 de este paquete).',

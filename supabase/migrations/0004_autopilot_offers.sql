@@ -60,12 +60,13 @@ begin
   select * into c from public.cases where id = p_case and user_id = uid for update;
   if not found then raise exception 'Caso no encontrado' using errcode = 'P0002'; end if;
   if c.status = 'discarded' then raise exception 'El caso ya fue cerrado como no viable por decisión empresarial.' using errcode = 'P0001'; end if;
+  if c.offer_status = 'submitted' then raise exception 'La oferta ya fue presentada en SECOP II: el caso queda en seguimiento.' using errcode = 'P0001'; end if;
   insert into public.decisions(case_id, user_id, action, reason) values (c.id, uid, p_action, btrim(p_reason));
   if p_action = 'pause' then
     update public.cases set status = 'paused', stage_note = 'Pausado por la empresa', last_activity_at = now() where id = c.id returning * into c;
   elsif p_action = 'discard' then
     update public.cases set status = 'discarded', stage_note = 'No viable por decisión empresarial', last_activity_at = now(),
-      offer_status = case when offer_status = 'submitted' then offer_status else 'none' end
+      offer_status = 'none'
     where id = c.id returning * into c;
     insert into public.reports(case_id, user_id, verdict, viable, score, summary, engine, coverage)
     select c.id, uid, 'No viable por decisión empresarial', false, null,

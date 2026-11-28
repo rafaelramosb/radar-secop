@@ -55,8 +55,29 @@ reports (requisitos con cita + ubicación, cobertura, dictamen) ─► Word en e
 - **Dictamen**: cumplimiento acreditado = Σ peso cumple / Σ peso aplicable. *Proyecto viable (preliminar)* solo con cobertura completa (6 categorías, pliego, anexo técnico, estudios, cronograma, formatos, adendas, cuestionario e identidad confirmados), proceso abierto para oferta, > 80 % y ningún obligatorio incumplido o pendiente. Un obligatorio incumplido da *No viable*.
 - **Citas verificadas**: cada requisito de la IA se descarta si su cita no aparece textualmente en el documento; un *cumple* sin evidencia textual del perfil o de un soporte baja a *pendiente*.
 
+## Piloto automático y oferta (v2)
+
+```
+Guardar perfil ─► autopilot {run}           cron cada 15 min ─► autopilot (todos los usuarios con piloto)
+        │  afinidad v2 sobre todos los vigentes del espejo (abiertos para oferta, ≥ 24 h al cierre)
+        │  con IA: revisa candidatos solo por palabra clave (tabla ai_screenings, una vez por versión del perfil)
+        ▼
+cases (auto = true, hasta 15 activos) + estimate (reglas → IA) + aviso en la bandeja
+        │  el proveedor carga pliego/soportes → request_analysis automático → analyze
+        ▼
+reports (dictamen) ── viable > 80 % y cobertura completa ──► offer_status = pending_approval + aviso
+        │  offer_action: prepare (por excepción, con motivo) · approve (nombre de quien aprueba) · submit (comprobante) · withdraw
+        ▼
+Borradores .docx generados en el navegador + kit de presentación ─► el proponente presenta en SECOP II con su cuenta
+```
+
+- **Viabilidad estimada** (`src/shared/estimate.js`, compartido con el servidor): afinidad (30), habilitantes jurídicos (20, RUP según modalidad), experiencia (20), capacidad financiera (15), tiempo al cierre (10) y modalidad (5). Topes: sin afinidad ≤ 35 %; bloqueos (RUP exigido y no declarado) ≤ 45 %; solicitudes de información o plazo vencido ≤ 10 %. La IA refina el valor y los requisitos probables, pero no puede superar en más de 10 puntos un bloqueo objetivo.
+- **Estado visible del caso** (`src/shared/casestate.js`): une estado de trabajo, dictamen, estimación y oferta en una etiqueta con color que aparece en todas las tarjetas.
+- Un análisis que termina con archivos nuevos cargados durante la lectura vuelve solo a la cola.
+
 ## Operación
 
 - `sync-secop` (minuto 7 de cada hora): descarga hasta 50 000 vigentes, actualiza el espejo, borra vencidos, ejecuta alertas, candidatos y recordatorios de cierre (≤ 3 días).
 - `analyze` (cada 5 min): procesa un caso en cola; marca *requiere atención* los que lleven más de 30 min sin avanzar.
+- `autopilot` (minutos 12, 27, 42 y 57): abre casos afines y completa estimaciones con IA.
 - `health`: estado de Datos Abiertos, espejo e IA (visible en Mi cuenta).

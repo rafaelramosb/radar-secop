@@ -46,6 +46,25 @@ Fecha: 28 de noviembre de 2026. Entorno: backend de producción (Supabase `dnjst
 | Registro con contraseña débil | 400 | 400 |
 | CORS desde origen no permitido | Sin eco del origen | Origen por defecto |
 
+## Piloto automático, estados y oferta (v2 · 28 nov 2026)
+
+| Caso | Resultado |
+|---|---|
+| Guardar perfil ejecuta el piloto: revisó 2.215 vigentes, 23 afines abiertos para oferta, abrió 8 casos con viabilidad estimada | Pasa |
+| Bandeja con leyenda de colores, viabilidad estimada en cada caso, etiqueta «Automático» y filtros por estado | Pasa |
+| La IA completa las estimaciones y la bandeja se refresca sola | Pasa |
+| Para mi perfil revisa todos los vigentes (57 afines) y muestra viabilidad estimada o estado del caso en cada tarjeta | Pasa |
+| Ficha con viabilidad estimada, bloqueos, fortalezas, riesgos y requisitos probables | Pasa |
+| Cargar el pliego lanza el análisis sin pulsar botones; dictamen documental generado | Pasa |
+| Borradores por aprobar, paquete Word (8 secciones), aprobación con nombre, kit de 10 pasos, registro de presentación | Pasa |
+| Mi seguimiento queda en «Oferta presentada»; la bandeja la marca en verde | Pasa |
+| Descartados ocultos por defecto; al mostrarlos la tarjeta dice «Descartado» | Pasa |
+| El cliente no puede cambiar `offer_status` (403) ni escribir revisiones de IA (403) | Pasa |
+| Móvil sin desbordamiento; sin errores de JavaScript | Pasa |
+| Pruebas unitarias de estimación y estado del caso | 8/8 |
+
+Hallazgos corregidos: la lista no se refrescaba al cerrar la ficha (ahora se recarga); un caso con oferta presentada podía descartarse (bloqueado en la RPC y oculto en la interfaz); procesos en fase de observaciones ahora advierten que aún no reciben ofertas.
+
 ## Defectos encontrados y corregidos en QA
 
 1. El inicio mostraba 1.000 vigentes en lugar de 2.227 (tope de 1.000 filas de PostgREST): ahora pagina en paralelo.
