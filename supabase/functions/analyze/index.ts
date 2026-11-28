@@ -343,6 +343,25 @@ async function processCase(caseRow: Record<string, any>) {
   });
   if (error) throw error;
   await setStage(caseRow.id, 'ready', `Informe disponible · ${v.verdict}`);
+
+  // Viable (> 80 % con cobertura completa): Radar deja los borradores de la oferta para aprobación de la empresa.
+  const { data: cur } = await db.from('cases').select('offer_status,offer').eq('id', caseRow.id).single();
+  if (v.viable && cur?.offer_status === 'none') {
+    await db.from('cases').update({ offer_status: 'pending_approval', offer: { prepared_at: new Date().toISOString(), basis: 'viable', score: v.identified } }).eq('id', caseRow.id);
+    await db.from('notifications').upsert({
+      user_id: caseRow.user_id, kind: 'analysis', process_id: caseRow.process_id,
+      title: `Oferta lista para tu aprobación: ${String(row.nombre_del_procedimiento || caseRow.process_id).slice(0, 220)}`,
+      body: `Viable con ${v.identified} % acreditado. Radar diligenció los borradores de la oferta; revísalos y apruébalos en el caso antes de presentarla en SECOP II.`,
+      payload: { caseId: caseRow.id, row, verdict: v.verdict }, signature: 'offer:' + caseRow.id,
+    }, { onConflict: 'user_id,signature', ignoreDuplicates: true });
+  } else if (!v.viable && cur?.offer_status === 'pending_approval' && cur?.offer?.basis === 'viable') {
+    // Un nuevo dictamen sin viabilidad retira borradores que aún no se aprobaron.
+    await db.from('cases').update({ offer_status: 'none' }).eq('id', caseRow.id);
+  }
+
+  // Si llegaron documentos o soportes mientras se analizaba, el caso vuelve solo a la cola.
+  const { count: newer } = await db.from('case_documents').select('id', { count: 'exact', head: true }).eq('case_id', caseRow.id).gt('created_at', new Date(started).toISOString());
+  if (newer) await db.from('cases').update({ status: 'queued', queued_at: new Date().toISOString(), stage_note: 'Nuevos archivos cargados: se analiza de nuevo' }).eq('id', caseRow.id);
   await db.from('notifications').upsert({
     user_id: caseRow.user_id, kind: 'analysis', process_id: caseRow.process_id,
     title: `${v.verdict}: ${String(row.nombre_del_procedimiento || caseRow.process_id).slice(0, 240)}`,

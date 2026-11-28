@@ -66,7 +66,10 @@ function paintBadges() {
   for (const el of $$('[data-badge]')) {
     const n = state[el.dataset.badge] || 0;
     el.textContent = n > 99 ? '99+' : String(n); el.hidden = !n;
-    el.classList.toggle('hot', el.dataset.badge === 'unread' && n > 0);
+    // Las ofertas por aprobar resaltan la bandeja de análisis.
+    const hot = el.dataset.badge === 'unread' ? n > 0 : el.dataset.badge === 'activeCases' && state.pendingApproval > 0;
+    el.classList.toggle('hot', hot);
+    if (el.dataset.badge === 'activeCases') el.title = state.pendingApproval ? `${state.pendingApproval} oferta(s) por aprobar` : 'Casos activos';
   }
   const u = $('#side-user'); if (u && state.user) u.textContent = state.user.email;
 }

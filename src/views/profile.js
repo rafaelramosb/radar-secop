@@ -20,6 +20,7 @@ const FIELDS = [
   ['experience_evidence', 'Contratos ejecutados', 'textarea', 8000, false, 'Cliente, objeto, valor, fechas, códigos UNSPSC y soporte disponible de cada contrato.'],
   ['team_info', 'Equipo disponible', 'textarea', 8000, false, 'Perfiles, formación, años de experiencia y disponibilidad.'],
 ];
+const CONTACT = [['address', 'Dirección', 300], ['phone', 'Teléfono', 60], ['contact_email', 'Correo para notificaciones', 200]];
 const SAMPLE = {
   kind: 'juridica', name: 'Datos Claros SAS', keywords: 'gobierno de datos, tableros Power BI, integración de datos, bodega de datos, analítica de datos',
   activity: 'Consultoría e implementación de soluciones de datos para entidades públicas y privadas.', experience: 'Proyectos de gobierno de datos, catálogos de activos y tableros de indicadores desde 2018.',
@@ -54,6 +55,8 @@ export async function render(view) {
         <label class="check"><input type="radio" name="kind" value="juridica" ${p.kind !== 'natural' ? 'checked' : ''}><span>Persona jurídica</span></label>
         <label class="check"><input type="radio" name="kind" value="natural" ${p.kind === 'natural' ? 'checked' : ''}><span>Persona natural</span></label></fieldset>
       <div class="grid2">${FIELDS.slice(0, 4).map(field).join('')}</div>
+      <div class="grid3">${CONTACT.map(([k, l, max]) => `<label class="f">${l}<input type="${k === 'contact_email' ? 'email' : 'text'}" id="pf-${k}" maxlength="${max}" value="${esc(p[k] || '')}"></label>`).join('')}</div>
+      <p class="small muted" style="margin-top:-6px">Se usan para diligenciar la carta de presentación y los formatos de la oferta.</p>
       ${FIELDS.slice(4, 8).map(field).join('')}
       <label class="check"><input type="checkbox" id="pf-rup" ${p.has_rup ? 'checked' : ''}><span>Tengo RUP vigente y en firme</span></label>
     </section>
@@ -71,7 +74,7 @@ export async function render(view) {
       <details class="more" ${(p.departments || []).length ? 'open' : ''}><summary>Departamentos donde puedes ejecutar (${(p.departments || []).length || 'todos'})</summary>
         <div class="grid3" style="margin-top:10px">${DEPARTMENTS.map((d) => `<label class="check"><input type="checkbox" name="dep" value="${esc(d)}" ${(p.departments || []).includes(d) ? 'checked' : ''}><span>${esc(d)}</span></label>`).join('')}</div>
         <p class="small muted">Sin marcar ninguno, los candidatos afines incluyen todo el país.</p></details>
-      <label class="check"><input type="checkbox" id="pf-auto" ${p.auto_analysis !== false ? 'checked' : ''}><span>Analizar candidatos pertinentes en segundo plano: al abrir un proceso afín, Radar abre su caso de análisis y te avisa de candidatos nuevos.</span></label>
+      <label class="check"><input type="checkbox" id="pf-auto" ${p.auto_analysis !== false ? 'checked' : ''}><span><b>Piloto automático.</b> Radar abre solos los casos de los procesos vigentes afines a tu catálogo (hasta 15 activos), estima su viabilidad, analiza los pliegos que cargues y, si un caso es viable, deja los borradores de la oferta para tu aprobación. Nunca presenta ofertas por ti.</span></label>
     </section>
     <div class="row" style="position:sticky;bottom:0;background:var(--bg);padding:12px 0;z-index:5"><button class="btn pri" type="submit" id="pf-save">Guardar mi perfil</button><a class="btn" href="#/para-mi-perfil" id="pf-see">Ver oportunidades</a><span class="small muted" id="pf-status"></span></div>
   </form>`;
@@ -100,6 +103,7 @@ export async function render(view) {
   function collect() {
     const out = { kind: $('input[name="kind"]:checked').value, has_rup: $('#pf-rup').checked, auto_analysis: $('#pf-auto').checked, departments: $$('input[name="dep"]:checked').map((x) => x.value), website: $('#pf-web').value.trim() };
     for (const [k] of FIELDS) out[k] = $('#pf-' + k).value.trim();
+    for (const [k] of CONTACT) out[k] = $('#pf-' + k).value.trim();
     out.catalog = catalog.map((c) => ({ name: c.name.trim(), unspsc: c.unspsc.trim(), description: c.description.trim(), capacity: c.capacity.trim(), experience: c.experience.trim(), ...(c.unspsc_reason ? { unspsc_reason: c.unspsc_reason } : {}) })).filter((c) => c.name);
     return out;
   }
@@ -107,6 +111,7 @@ export async function render(view) {
     if (!d.name) return 'Escribe el nombre o la razón social.';
     if (!d.keywords && !d.catalog.length) return 'Escribe términos de búsqueda o agrega al menos un producto o servicio.';
     if (d.website && !/^https:\/\/[^\s]+\.[^\s]+/.test(d.website)) return 'El sitio web debe empezar por https://';
+    if (d.contact_email && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(d.contact_email)) return 'Revisa el correo para notificaciones.';
     const bad = [d.unspsc, ...d.catalog.map((c) => c.unspsc)].join(',').split(',').map((x) => x.trim()).filter(Boolean).find((x) => !/^\d{2,8}$/.test(x));
     if (bad) return `El código UNSPSC «${bad}» debe tener entre 2 y 8 dígitos.`;
     return null;
@@ -120,6 +125,17 @@ export async function render(view) {
     await reloadProfile();
     $('#pf-status').textContent = 'Perfil guardado. Las alertas y candidatos usan esta versión.';
     toast('Perfil guardado');
+    if (d.auto_analysis && d.catalog.length) {
+      $('#pf-status').textContent = 'Perfil guardado. Piloto automático: revisando los procesos vigentes contra tu catálogo…';
+      try {
+        const r = await fn('autopilot', { action: 'run' });
+        const { pilotSummary } = await import('./analysis.js');
+        if ($('#pf-status')) $('#pf-status').innerHTML = esc(pilotSummary(r)) + ' <a href="#/analisis">Ver análisis de viabilidad</a>';
+        const { loadCases, refreshCounts } = await import('../lib/store.js');
+        loadCases(); refreshCounts();
+        if (r.created) toast(`Radar abrió ${r.created} caso${r.created === 1 ? '' : 's'} afín${r.created === 1 ? '' : 'es'} con viabilidad estimada`);
+      } catch (err) { if ($('#pf-status')) $('#pf-status').textContent = 'Perfil guardado. ' + (err.message || ''); }
+    }
   }); };
 
   // ===== Asistente =====

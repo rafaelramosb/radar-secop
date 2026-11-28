@@ -3,7 +3,7 @@ import { sb, q } from './supa.js';
 import { snapshot } from '../shared/secop.js';
 
 const listeners = new Set();
-export const state = { user: null, profile: null, saved: new Map(), unread: 0, activeCases: 0, ready: false };
+export const state = { user: null, profile: null, saved: new Map(), cases: new Map(), unread: 0, activeCases: 0, pendingApproval: 0, ready: false };
 
 export const onChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 export const emit = () => listeners.forEach((fn) => { try { fn(state); } catch (e) { console.error(e); } });
@@ -16,7 +16,7 @@ export async function loadSession(user) {
   ]);
   state.profile = profile || { user_id: user.id, catalog: [], auto_analysis: true, kind: 'juridica' };
   state.saved = new Map((saved || []).map((s) => [s.process_id, s]));
-  await refreshCounts();
+  await Promise.all([refreshCounts(), loadCases()]);
   state.ready = true;
   emit();
 }
@@ -29,6 +29,27 @@ export async function refreshCounts() {
   ]);
   state.unread = unread || 0; state.activeCases = active || 0;
   emit();
+}
+
+/**
+ * Resumen de los casos del usuario por proceso (estado, oferta, estimación y último dictamen),
+ * para mostrar el estado en cualquier tarjeta sin abrir la ficha.
+ */
+export async function loadCases() {
+  if (!state.user) return state.cases;
+  const [cases, reports] = await Promise.all([
+    q(sb.from('cases').select('id,process_id,status,offer_status,estimate_status,auto,score:estimate->score').order('last_activity_at', { ascending: false }).limit(1000)),
+    q(sb.from('reports').select('case_id,verdict,viable,identified_score,created_at').order('created_at', { ascending: false }).limit(2000)),
+  ]);
+  const latest = new Map();
+  for (const r of reports || []) if (!latest.has(r.case_id)) latest.set(r.case_id, r);
+  state.cases = new Map((cases || []).map((c) => {
+    const r = latest.get(c.id);
+    return [c.process_id, { id: c.id, status: c.status, offer_status: c.offer_status, estimate_status: c.estimate_status, auto: c.auto, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null }];
+  }));
+  state.pendingApproval = [...state.cases.values()].filter((c) => c.offer_status === 'pending_approval').length;
+  emit();
+  return state.cases;
 }
 
 export async function reloadProfile() {

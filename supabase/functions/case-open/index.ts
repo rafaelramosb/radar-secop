@@ -3,6 +3,8 @@
 import { admin, fail, handle, HttpError, json, readJson, userFrom, withinLimit } from '../_shared/http.ts';
 import { getProcess, officialDocuments, resolveProcessLink, snapshot } from '../_shared/secop.js';
 import { missingProfileData, profileAffinity } from '../_shared/affinity.js';
+import { estimateViability } from '../_shared/estimate.js';
+import { aiEnabled } from '../_shared/ai.ts';
 
 Deno.serve(handle(async (req) => {
   if (req.method !== 'POST') return fail(req, 'Método no permitido', 405);
@@ -35,18 +37,22 @@ Deno.serve(handle(async (req) => {
     next: 'Descarga del expediente los documentos de la fase vigente y cárgalos en el caso para leer requisitos y contrastarlos con tu perfil. La afinidad no es un dictamen de viabilidad.',
   };
 
+  // Viabilidad estimada antes del pliego (reglas); el piloto automático la refina con IA si hay clave.
+  const estimate = estimateViability(row, profile || {});
+  const estimatePatch = !existing || existing.estimate?.engine !== 'ai'
+    ? { estimate, estimate_status: aiEnabled() ? 'pending' : 'ready' } : {};
   if (existing) {
-    const { data, error } = await db.from('cases').update({ snapshot: snapshot(row), affinity, initial_review, official_documents: documents, last_activity_at: new Date().toISOString() }).eq('id', existing.id).select('*').single();
+    const { data, error } = await db.from('cases').update({ snapshot: snapshot(row), affinity, initial_review, official_documents: documents, last_activity_at: new Date().toISOString(), ...estimatePatch }).eq('id', existing.id).select('*').single();
     if (error) throw error;
     return json(req, { case: data, created: false });
   }
   const { data, error } = await db.from('cases').insert({
     user_id: user.id, process_id: processId, snapshot: snapshot(row), origin, affinity, initial_review,
     official_documents: documents, status: 'awaiting_documents',
-    stage_note: 'Esperando documentos del expediente',
+    stage_note: 'Esperando documentos del expediente', ...estimatePatch,
   }).select('*').single();
   if (error) {
-    if (/10 an.lisis activos/.test(error.message)) throw new HttpError(error.message, 409);
+    if (/an.lisis activos/.test(error.message)) throw new HttpError(error.message, 409);
     if (error.code === '23505') { const { data: again } = await db.from('cases').select('*').eq('user_id', user.id).eq('process_id', processId).single(); return json(req, { case: again, created: false }); }
     throw error;
   }

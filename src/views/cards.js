@@ -2,6 +2,7 @@
 import { esc, icon, moneyShort, dueLabel, fmtDate, toast, toastError } from '../lib/ui.js';
 import { state, toggleSaved } from '../lib/store.js';
 import { parseCO } from '../shared/secop.js';
+import { caseState } from '../shared/casestate.js';
 
 export function processCard(row, { affinity = null, extraTags = '', reasonOverride = '' } = {}) {
   const id = row.id_del_proceso;
@@ -11,11 +12,13 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
   const saved = state.saved.get(id);
   const place = [row.ciudad_entidad && row.ciudad_entidad !== 'No Definido' ? row.ciudad_entidad : '', row.departamento_entidad].filter(Boolean).join(', ');
   const reason = reasonOverride || (affinity ? affinity.reason : '');
-  return `<article class="card" data-id="${esc(id)}">
+  const cs = caseState(state.cases.get(id));
+  return `<article class="card${cs ? ' st-' + cs.key + (cs.key === 'estimated' ? ' lv-' + cs.cls : '') : ''}" data-id="${esc(id)}">
     <div class="stack" style="gap:6px;min-width:0">
       <div class="ent">${esc(row.entidad || 'Entidad sin nombre')}${place ? ' · ' + esc(place) : ''}</div>
       <h3><a href="#/proceso/${encodeURIComponent(id)}" data-open="${esc(id)}">${esc(row.descripci_n_del_procedimiento || row.nombre_del_procedimiento || 'Proceso sin objeto publicado')}</a></h3>
       <div class="tags">
+        ${cs ? `<span class="tag ${cs.cls}" title="${esc(cs.detail || 'Estado de tu caso de análisis')}">${esc(cs.label)}</span>` : ''}
         ${isNew ? '<span class="tag new">Nuevo</span>' : ''}
         ${affinity?.eligible ? '<span class="tag acc">Afín a tu catálogo</span>' : ''}
         ${saved ? `<span class="tag ok">${esc(STATUS_LABEL[saved.status] || 'Guardado')}</span>` : ''}
@@ -32,7 +35,7 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
       <span class="small muted">${row.fecha_de_recepcion_de ? 'Cierre ' + esc(fmtDate(row.fecha_de_recepcion_de)) : ''}</span>
       <div class="row" style="gap:4px">
         <button class="icon-btn star" type="button" data-star="${esc(id)}" aria-pressed="${saved ? 'true' : 'false'}" aria-label="${saved ? 'Quitar de Mi seguimiento' : 'Guardar en Mi seguimiento'}" title="${saved ? 'Quitar de Mi seguimiento' : 'Guardar en Mi seguimiento'}">${icon('star')}</button>
-        <a class="btn sm" href="#/proceso/${encodeURIComponent(id)}" data-open="${esc(id)}">Ver proceso</a>
+        <a class="btn sm" href="#/proceso/${encodeURIComponent(id)}" data-open="${esc(id)}">${cs ? 'Ver caso' : 'Ver proceso'}</a>
       </div>
     </div>
     ${reason ? `<p class="reason ${affinity && !affinity.eligible ? 'weak' : ''}">${esc(reason)}</p>` : ''}

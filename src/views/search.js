@@ -3,12 +3,14 @@ import { sb, fn, q } from '../lib/supa.js';
 import { state, hasCatalog } from '../lib/store.js';
 import { $, esc, toast, toastError, busy, download, toCSV, confirmDialog, fmtDateTime, money } from '../lib/ui.js';
 import { searchProcesses, MODALITIES, DEPARTMENTS, PAGE_SIZE } from '../shared/secop.js';
-import { profileAffinity, profileTerms } from '../shared/affinity.js';
+import { profileAffinity, profileTerms, normalize } from '../shared/affinity.js';
+import { estimateViability } from '../shared/estimate.js';
 import { processCard, wireCards } from './cards.js';
+import { loadOpenProcesses } from '../lib/mirror.js';
 
 const COPY = {
   explore: { title: 'Explorar procesos', lead: 'Consulta el conjunto oficial de SECOP II. Los términos separados por comas se combinan como alternativas sobre el objeto del contrato.' },
-  profile: { title: 'Para mi perfil', lead: 'Procesos que coinciden con tus palabras clave y tu catálogo. Radar explica la afinidad de cada uno; la afinidad prioriza, no acredita requisitos.' },
+  profile: { title: 'Para mi perfil', lead: 'Radar revisa todos los procesos vigentes contra tu catálogo y tus palabras clave. Primero ves los afines, ordenados por viabilidad estimada; la afinidad prioriza, no acredita requisitos.' },
   services: { title: 'Servicios profesionales', lead: 'Procesos con tipo de contrato «Prestación de servicios». El valor es el presupuesto total del contrato, no un salario mensual. Los concursos de empleo público se gestionan en la CNSC.' },
 };
 
@@ -18,10 +20,11 @@ const saveFilters = (mode, f) => { try { sessionStorage.setItem(key(mode), JSON.
 
 export async function render(view, { mode }) {
   const copy = COPY[mode];
-  const defaults = { q: '', city: '', entity: '', department: '', mode: '', unspsc: '', min: '', max: '', status: 'eligible', offset: 0, onlyAffinity: false };
+  const defaults = { q: '', city: '', entity: '', department: '', mode: '', unspsc: '', min: '', max: '', status: 'eligible', offset: 0, onlyAffinity: false, hideClosed: true };
   let f = { ...defaults, ...(loadFilters(mode) || {}) };
   if (mode === 'profile' && !f.q) f.q = profileTerms(state.profile).slice(0, 40).join(', ');
   let rows = [], rowsById = new Map(), hasMore = false, consultedAt = null;
+  let pool = null; let poolStats = null; // modo «Para mi perfil» sobre el espejo de vigentes
 
   if (mode === 'profile' && !profileTerms(state.profile).length) {
     view.innerHTML = `<div class="page-head"><h1>${copy.title}</h1></div>
@@ -49,7 +52,10 @@ export async function render(view, { mode }) {
         <label class="f">Presupuesto máximo (COP)<input type="number" id="s-max" min="0" step="1000000" value="${esc(f.max)}"></label>
       </div>
     </details>
-    ${mode === 'profile' ? `<label class="check"><input type="checkbox" id="s-only" ${f.onlyAffinity ? 'checked' : ''}><span>Mostrar solo correspondencias suficientes con mi catálogo</span></label>` : ''}
+    <div class="row" style="gap:6px 22px">
+      ${mode === 'profile' ? `<label class="check"><input type="checkbox" id="s-only" ${f.onlyAffinity ? 'checked' : ''}><span>Mostrar solo correspondencias suficientes con mi catálogo</span></label>` : ''}
+      <label class="check"><input type="checkbox" id="s-hide" ${f.hideClosed !== false ? 'checked' : ''}><span>Ocultar procesos que ya descarté o marqué no viables</span></label>
+    </div>
     <div class="row"><button class="btn pri" type="submit" id="s-go">Buscar procesos</button><button class="btn" type="button" id="s-clear">Limpiar filtros</button><span class="spacer"></span>
       <button class="btn" type="button" id="s-alert">Crear alerta</button><button class="btn" type="button" id="s-csv">Exportar CSV</button></div>
   </form>
@@ -61,7 +67,37 @@ export async function render(view, { mode }) {
   const read = () => ({
     q: $('#s-q').value.trim(), status: $('#s-status').value, mode: $('#s-mode').value, city: $('#s-city').value.trim(), entity: $('#s-entity').value.trim(),
     department: $('#s-dep').value, unspsc: $('#s-unspsc').value.trim(), min: $('#s-min').value, max: $('#s-max').value, onlyAffinity: !!$('#s-only')?.checked,
+    hideClosed: !!$('#s-hide')?.checked,
   });
+  const closed = (id) => { const c = state.cases.get(id); return !!c && (c.status === 'discarded' || (c.verdict && /No viable/.test(c.verdict))); };
+
+  /** «Para mi perfil»: afinidad sobre todos los vigentes del espejo, afines primero por viabilidad estimada. */
+  async function runMirror() {
+    const all = await loadOpenProcesses();
+    const terms = f.q.split(',').map((x) => normalize(x)).filter((t) => t.length >= 2);
+    const city = normalize(f.city), entity = normalize(f.entity);
+    const out = []; let kw = 0, el = 0, hidden = 0;
+    for (const { row, norm } of all) {
+      if (f.department && row.departamento_entidad !== f.department) continue;
+      if (f.mode && row.modalidad_de_contratacion !== f.mode) continue;
+      if (city && !normalize(row.ciudad_entidad).includes(city)) continue;
+      if (entity && !normalize(row.entidad).includes(entity)) continue;
+      if (f.unspsc && !String(row.codigo_principal_de_categoria || '').replace(/^V1\./, '').startsWith(f.unspsc)) continue;
+      const budget = Number(row.precio_base) || 0;
+      if (f.min && budget < Number(f.min)) continue;
+      if (f.max && budget > Number(f.max)) continue;
+      const aff = profileAffinity(row, state.profile);
+      const padded = ' ' + norm + ' ';
+      const hit = terms.some((t) => padded.includes(' ' + t + ' ') || (t.length > 6 && norm.includes(t)));
+      if (!aff.eligible && !hit) continue;
+      if (aff.eligible) el++; else kw++;
+      if (f.onlyAffinity && !aff.eligible) continue;
+      if (f.hideClosed && closed(row.id_del_proceso)) { hidden++; continue; }
+      out.push({ row, aff, est: aff.eligible ? estimateViability(row, state.profile) : null });
+    }
+    out.sort((a, b) => (b.aff.eligible - a.aff.eligible) || ((b.est?.score || 0) - (a.est?.score || 0)) || String(b.row.fecha_de_publicacion_del || '').localeCompare(String(a.row.fecha_de_publicacion_del || '')));
+    pool = out; poolStats = { total: all.length, eligible: el, keyword: kw, hidden };
+  }
 
   const results = $('#s-results');
   wireCards(results, rowsById);
@@ -76,6 +112,15 @@ export async function render(view, { mode }) {
     results.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
     $('#s-pager').innerHTML = ''; $('#s-count').textContent = 'Consultando SECOP II…'; $('#s-meta').textContent = '';
     try {
+      if (mode === 'profile' && f.status === 'eligible') {
+        await runMirror();
+        if (token !== runToken) return;
+        rows = pool.slice(offset, offset + PAGE_SIZE).map((x) => x.row); hasMore = offset + PAGE_SIZE < pool.length; consultedAt = new Date().toISOString();
+        rowsById.clear(); rows.forEach((x) => rowsById.set(x.id_del_proceso, x));
+        paint();
+        return;
+      }
+      pool = null; poolStats = null;
       const terms = f.q.split(',').map((x) => x.trim()).filter(Boolean);
       const r = await searchProcesses({ ...f, q: terms.slice(0, mode === 'profile' ? 40 : 100).join(','), services: mode === 'services' ? '1' : '' });
       if (token !== runToken) return; // llegó una consulta más reciente
@@ -90,31 +135,56 @@ export async function render(view, { mode }) {
     }
   }
 
+  const estTag = (row) => {
+    if (state.cases.has(row.id_del_proceso)) return '';
+    const e = estimateViability(row, state.profile);
+    return `<span class="tag ${e.cls}" title="${esc(e.recommendation)}">Viabilidad estimada ${e.score} %</span>`;
+  };
   function paint() {
+    if (pool) return paintPool();
     let list = rows.map((row) => ({ row, aff: mode === 'profile' || hasCatalog() ? profileAffinity(row, state.profile) : null }));
     const excluded = f.onlyAffinity ? list.filter((x) => !x.aff?.eligible).length : 0;
     if (f.onlyAffinity) list = list.filter((x) => x.aff?.eligible);
+    const hidden = f.hideClosed ? list.filter((x) => closed(x.row.id_del_proceso)).length : 0;
+    if (f.hideClosed) list = list.filter((x) => !closed(x.row.id_del_proceso));
     const eligible = list.filter((x) => x.aff?.eligible).length;
     $('#s-count').textContent = rows.length ? `${list.length} proceso${list.length === 1 ? '' : 's'} en esta página` : 'Sin resultados';
-    $('#s-meta').textContent = `· consultado ${fmtDateTime(new Date(consultedAt))}` + (mode === 'profile' ? ` · ${eligible} con afinidad suficiente${excluded ? ` · ${excluded} ocultos por el filtro` : ''}` : '');
+    $('#s-meta').textContent = `· consultado ${fmtDateTime(new Date(consultedAt))}` + (mode === 'profile' ? ` · ${eligible} con afinidad suficiente${excluded ? ` · ${excluded} ocultos por el filtro` : ''}` : '') + (hidden ? ` · ${hidden} descartados ocultos` : '');
     if (!list.length) {
       results.innerHTML = `<div class="empty"><h2>Sin procesos para estos filtros</h2><p>${rows.length && f.onlyAffinity ? 'Hay resultados, pero ninguno con correspondencia suficiente con tu catálogo. Desmarca el filtro o amplía el catálogo.' : 'Prueba con menos filtros, otros términos o la opción «Todos · incluye históricos».'}</p></div>`;
     } else {
-      results.innerHTML = list.map(({ row, aff }) => processCard(row, { affinity: mode === 'profile' ? (aff?.eligible ? aff : { ...aff, reason: 'Revisión manual: coincide con tu búsqueda, sin correspondencia suficiente con el catálogo. ' + (aff?.reason || '') }) : (aff?.eligible ? aff : null) })).join('');
+      results.innerHTML = list.map(({ row, aff }) => processCard(row, { affinity: mode === 'profile' ? (aff?.eligible ? aff : { ...aff, reason: 'Revisión manual: coincide con tu búsqueda, sin correspondencia suficiente con el catálogo. ' + (aff?.reason || '') }) : (aff?.eligible ? aff : null), extraTags: aff?.eligible ? estTag(row) : '' })).join('');
     }
+    pager();
+  }
+  function paintPool() {
+    const st = poolStats;
+    const page = pool.slice(f.offset, f.offset + PAGE_SIZE);
+    $('#s-count').textContent = st.eligible ? `${st.eligible} proceso${st.eligible === 1 ? '' : 's'} afín${st.eligible === 1 ? '' : 'es'} a tu catálogo` : 'Ningún proceso vigente afín a tu catálogo hoy';
+    $('#s-meta').textContent = `· entre ${st.total.toLocaleString('es-CO')} vigentes · ${st.keyword} coincidencias solo por palabra clave${st.hidden ? ` · ${st.hidden} descartados ocultos` : ''}`;
+    const advice = !st.eligible ? `<div class="note warn" style="margin-bottom:10px"><b>Hoy ningún proceso vigente corresponde a tu catálogo.</b> Radar exige que el objeto exprese una necesidad que tú ofreces. Para encontrar más oportunidades: describe el alcance de cada producto (la descripción también cuenta), agrega servicios relacionados que sí prestas —por ejemplo «Desarrollo de software a la medida», «Implementación de sistemas de información», «Mesa de ayuda»— y crea una alerta: Radar revisa cada hora los procesos nuevos. <a href="#/mi-perfil">Ajustar catálogo</a></div>` : '';
+    results.innerHTML = advice + (page.length ? page.map(({ row, aff, est }) => processCard(row, {
+      affinity: aff.eligible ? aff : { ...aff, reason: 'Revisión manual: coincide con tus palabras clave, sin correspondencia suficiente con el catálogo. ' + aff.reason },
+      extraTags: est && !state.cases.has(row.id_del_proceso) ? `<span class="tag ${est.cls}" title="${esc(est.recommendation)}">Viabilidad estimada ${est.score} %</span>` : '',
+    })).join('') : `<div class="empty"><h2>Sin procesos para estos filtros</h2><p>${f.onlyAffinity && st.keyword ? 'Hay coincidencias por palabra clave, pero ninguna afín al catálogo. Desmarca el filtro para revisarlas.' : 'Prueba con menos filtros o amplía tu catálogo.'}</p></div>`);
+    pager();
+  }
+  function pager() {
     const page = Math.floor(f.offset / PAGE_SIZE) + 1;
+    if (pool) hasMore = f.offset + PAGE_SIZE < pool.length;
     $('#s-pager').innerHTML = rows.length || f.offset ? `<button class="btn" type="button" id="p-prev" ${f.offset ? '' : 'disabled'}>Anterior</button><span class="muted small">Página ${page}</span><button class="btn" type="button" id="p-next" ${hasMore ? '' : 'disabled'}>Siguiente</button>` : '';
     $('#p-prev')?.addEventListener('click', () => run(Math.max(0, f.offset - PAGE_SIZE)));
     $('#p-next')?.addEventListener('click', () => run(f.offset + PAGE_SIZE));
   }
 
   $('#sf').onsubmit = (e) => { e.preventDefault(); run(0); };
-  $('#s-only')?.addEventListener('change', () => { f.onlyAffinity = $('#s-only').checked; saveFilters(mode, { ...f }); if (rows.length) paint(); });
+  $('#s-only')?.addEventListener('change', () => { f.onlyAffinity = $('#s-only').checked; saveFilters(mode, { ...f }); if (pool) run(0); else if (rows.length) paint(); });
+  $('#s-hide').addEventListener('change', () => { f.hideClosed = $('#s-hide').checked; saveFilters(mode, { ...f }); if (pool) run(0); else if (rows.length) paint(); });
   $('#s-clear').onclick = () => { sessionStorage.removeItem(key(mode)); render(view, { mode }); };
   $('#s-csv').onclick = () => {
     if (!rows.length) return toast('Primero ejecuta una búsqueda con resultados.', 'err');
     const csv = toCSV(['Referencia', 'ID', 'Entidad', 'Objeto', 'Presupuesto', 'Ciudad', 'Departamento', 'Modalidad', 'Estado', 'Fase', 'Cierre registrado'],
-      rows.map((r) => [r.referencia_del_proceso, r.id_del_proceso, r.entidad, r.descripci_n_del_procedimiento, money(r.precio_base), r.ciudad_entidad, r.departamento_entidad, r.modalidad_de_contratacion, r.estado_del_procedimiento, r.fase, fmtDateTime(r.fecha_de_recepcion_de)]));
+      (pool ? pool.map((x) => x.row) : rows).map((r) => [r.referencia_del_proceso, r.id_del_proceso, r.entidad, r.descripci_n_del_procedimiento, money(r.precio_base), r.ciudad_entidad, r.departamento_entidad, r.modalidad_de_contratacion, r.estado_del_procedimiento, r.fase, fmtDateTime(r.fecha_de_recepcion_de)]));
     download(`radar-secop-${mode}-${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv;charset=utf-8');
   };
   $('#s-alert').onclick = (e) => busy(e.currentTarget, async () => {

@@ -1,11 +1,13 @@
 // Ficha del proceso y caso de análisis documental.
 import { sb, fn, q } from '../lib/supa.js';
-import { state, toggleSaved, updateSaved, refreshCounts } from '../lib/store.js';
+import { state, toggleSaved, updateSaved, refreshCounts, loadCases } from '../lib/store.js';
 import { $, $$, esc, icon, money, fmtDate, fmtDateTime, dueLabel, toast, toastError, busy, download, ics, confirmDialog, ago } from '../lib/ui.js';
 import { getProcess, resolveProcessLink, DOC_TYPE_LABELS, guessDocType, openForOffer, parseCO } from '../shared/secop.js';
 import { profileAffinity } from '../shared/affinity.js';
 import { CATEGORIES } from '../shared/verdict.js';
 import { STATUS_LABEL } from './cards.js';
+import { caseState } from '../shared/casestate.js';
+import { estimateViability } from '../shared/estimate.js';
 
 const CASE_STATUS = {
   awaiting_documents: ['Esperando documentos', 'warn'], queued: ['En cola', 'acc'], reading: ['Leyendo documentos', 'acc'], comparing: ['Comparando con tu perfil', 'acc'],
@@ -33,7 +35,7 @@ function ensureDialog() {
   document.body.appendChild(dlg);
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   dlg.addEventListener('close', () => {
-    clearTimeout(pollTimer); ctx = null;
+    clearTimeout(pollTimer); clearTimeout(estTimer); ctx = null;
     if (location.hash.startsWith('#/proceso/')) history.replaceState(null, '', '#/' + (sessionStorage.getItem('radar:lastRoute') || 'inicio'));
   });
   return dlg;
@@ -82,7 +84,7 @@ async function maybeAutoOpenCase() {
   if (!aff.eligible || !deadline || deadline.getTime() < Date.now()) return;
   try {
     const r = await fn('case-open', { processId: ctx.id, origin: 'profile' });
-    if (ctx && r.case) { ctx.caseRow = r.case; paintCase(); refreshCounts(); }
+    if (ctx && r.case) { ctx.caseRow = r.case; paintEstimate(); paintCase(); refreshCounts(); loadCases(); }
   } catch { /* el usuario puede abrir el caso manualmente */ }
 }
 
@@ -126,13 +128,107 @@ function paint() {
       <p class="${aff.eligible ? '' : 'muted'}">${esc(aff.reason)}</p>
     </section>
 
+    <section class="panel stack" id="sh-est"></section>
+
     <section class="panel stack" id="sh-case"></section>
+    <section class="stack" id="sh-offer"></section>
     <section class="panel stack" id="sh-steps"></section>
   </div>`;
   $('#sh-close', d).onclick = () => d.close();
   $('#sh-copy', d).onclick = async () => { const v = r.referencia_del_proceso || ctx.id; try { await navigator.clipboard.writeText(v); toast('Referencia copiada'); } catch { toast(v); } };
   $('#sh-star', d).onclick = (e) => busy(e.currentTarget, async () => { const on = await toggleSaved(r); toast(on ? 'Guardado en Mi seguimiento' : 'Retirado de Mi seguimiento'); paintTrack(); $('#sh-star', d).setAttribute('aria-pressed', on ? 'true' : 'false'); });
-  paintLink(); paintTrack(); paintCase(); paintSteps();
+  paintLink(); paintTrack(); paintEstimate(); paintCase(); paintOffer(); paintSteps();
+}
+
+const HAVE = { yes: 'Lo tienes', no: 'Te falta', unknown: 'Por confirmar', draft: 'Radar lo diligencia' };
+
+/** Viabilidad estimada antes del pliego: la del caso (reglas o IA) o una previa calculada aquí. */
+function paintEstimate() {
+  const el = $('#sh-est', dlg); if (!el || !ctx) return;
+  const c = ctx.caseRow;
+  const e = c?.estimate?.score !== undefined ? c.estimate : estimateViability(ctx.row, state.profile);
+  const pending = c?.estimate_status === 'pending';
+  const hasReport = !!ctx.report && ctx.report.engine !== 'decision';
+  el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">Viabilidad estimada</div><span class="tag ${e.cls}">${esc(e.levelLabel)}</span>${pending ? '<span class="tag acc">La IA está refinando la estimación…</span>' : ''}<span class="spacer"></span><span class="small muted">${e.engine === 'ai' ? 'Estimación con IA' : 'Estimación por reglas'} · antes de leer el pliego</span></div>
+    <div class="gauge lv-${esc(e.cls)}"><b class="num">${e.score} %</b><div class="stack" style="gap:4px"><div class="bar" role="img" aria-label="Viabilidad estimada ${e.score} %"><span style="width:${e.score}%"></span></div><span class="small muted">${esc(e.modality || '')}${hasReport ? ' · El dictamen documental de abajo prevalece sobre esta estimación.' : ''}</span></div></div>
+    <p>${esc(e.summary || '')}</p>
+    ${e.blockers?.length ? `<div class="note bad"><b>Bloqueos</b><ul>${e.blockers.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    <div class="grid2">
+      ${e.strengths?.length ? `<div class="note ok"><b>Fortalezas</b><ul>${e.strengths.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '<div></div>'}
+      ${e.risks?.length ? `<div class="note warn"><b>Riesgos</b><ul>${e.risks.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '<div></div>'}
+    </div>
+    <details class="more"><summary>Requisitos probables y qué tienes (${(e.likely_requirements || []).length})</summary>
+      <div class="scroll-x" style="margin-top:8px"><table class="t"><thead><tr><th>Categoría</th><th>Requisito probable</th><th>Estado</th></tr></thead><tbody>
+      ${(e.likely_requirements || []).map((r) => `<tr><td class="small">${esc(r.category)}</td><td>${esc(r.name)}<div class="small muted">${esc(r.why || '')}</div></td><td><span class="have ${esc(r.have)}">${esc(HAVE[r.have] || r.have)}</span></td></tr>`).join('')}
+      </tbody></table></div>
+      ${(e.factors || []).length ? `<div class="scroll-x" style="margin-top:8px"><table class="t"><thead><tr><th>Factor</th><th>Puntos</th></tr></thead><tbody>${e.factors.map((x) => `<tr><td>${esc(x.name)}${x.note ? `<div class="small muted">${esc(x.note)}</div>` : ''}</td><td class="num">${x.points}/${x.max}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </details>
+    <div class="note"><b>Recomendación:</b> ${esc(e.recommendation || '')}</div>
+    <div class="row">${c ? `<button class="btn sm" type="button" id="sh-reest">Recalcular estimación</button>` : ''}<a class="btn sm ghost" href="#/mi-perfil">Completar mi perfil</a><span class="small muted">La estimación no lee el pliego ni predice la adjudicación.</span></div>`;
+  $('#sh-reest', el)?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
+    const r = await fn('autopilot', { action: 'estimate', caseId: c.id });
+    if (ctx?.caseRow) { ctx.caseRow.estimate = r.estimate; ctx.caseRow.estimate_status = 'ready'; paintEstimate(); loadCases(); toast('Estimación actualizada'); }
+  }));
+  if (pending) { clearTimeout(estTimer); estTimer = setTimeout(async () => { if (!ctx?.caseRow || !dlg?.open) return; const fresh = await q(sb.from('cases').select('estimate,estimate_status').eq('id', ctx.caseRow.id).single()).catch(() => null); if (fresh && ctx?.caseRow) { Object.assign(ctx.caseRow, fresh); paintEstimate(); } }, 8000); }
+}
+let estTimer = null;
+
+/** Oferta: borradores diligenciados → aprobación de la empresa → kit → registro de presentación. */
+function paintOffer() {
+  const el = $('#sh-offer', dlg); if (!el || !ctx) return;
+  const c = ctx.caseRow; const rep = ctx.report;
+  if (!c || c.status === 'discarded' || !rep || rep.engine === 'decision') { el.innerHTML = ''; return; }
+  const st = c.offer_status || 'none';
+  const pend = (rep.requirements || []).filter((r) => r.status === 'unknown').length;
+  const docsBtn = `<button class="btn" type="button" id="of-docx">${icon('doc')} Descargar paquete de oferta (Word)</button>`;
+  if (st === 'none') {
+    el.innerHTML = rep.viable
+      ? `<div class="offer-box stack"><div class="sec-title" style="margin:0">Oferta</div><p>El caso es viable. Prepara los borradores de la oferta para tu aprobación.</p><div class="row"><button class="btn pri" type="button" id="of-prepare">Preparar borradores</button></div></div>`
+      : `<section class="panel stack"><div class="sec-title" style="margin:0">Oferta</div><p class="small muted">Radar prepara los borradores automáticamente cuando el dictamen es viable (más del 80 % acreditado con cobertura completa). Hoy: ${esc(rep.verdict)}${rep.identified_score !== null ? ` · ${rep.identified_score} % acreditado` : ''}. Carga los soportes pendientes y el análisis se repite solo.</p>
+        <div class="row"><button class="btn sm" type="button" id="of-prepare">Preparar borradores de todas formas</button><span class="small muted">Queda registrado como decisión de la empresa.</span></div></section>`;
+  } else if (st === 'pending_approval') {
+    el.innerHTML = `<div class="offer-box stack"><div class="row"><div class="sec-title" style="margin:0">Oferta lista para tu aprobación</div><span class="tag appr">Por aprobar</span></div>
+      <p>Radar diligenció con tu perfil y el proceso: carta de presentación, compromiso anticorrupción, certificación de aportes, declaración de inhabilidades, formato de experiencia, propuesta económica, lista de verificación y kit de presentación.</p>
+      ${pend ? `<div class="note warn">${pend} requisito${pend === 1 ? '' : 's'} del dictamen siguen pendientes de soporte. Puedes aprobar, pero revisa que los tengas antes de presentar.</div>` : ''}
+      <ul class="small" style="margin:0;padding-left:18px"><li>Completa los campos marcados [____] (valor ofertado, vigencia, datos faltantes).</li><li>Si el pliego trae formatos propios, prevalecen los de la entidad.</li><li>Verifica firmas, facultades del firmante y vigencia de certificados.</li></ul>
+      <div class="row">${docsBtn}<button class="btn pri" type="button" id="of-approve">Aprobar oferta</button><button class="btn ghost" type="button" id="of-withdraw">Retirar borradores</button></div></div>`;
+  } else if (st === 'approved') {
+    import('../lib/offer.js').then(({ kitSteps }) => {
+      if (!ctx || ctx.caseRow !== c) return;
+      const steps = kitSteps({ caseRow: c, report: rep, link: ctx.link });
+      el.innerHTML = `<div class="offer-box approved stack"><div class="row"><div class="sec-title" style="margin:0">Oferta aprobada · presentar en SECOP II</div><span class="tag ok">Aprobada</span><span class="spacer"></span><span class="small muted">Por ${esc(c.offer_approved_by || '')} · ${esc(fmtDateTime(c.offer_approved_at))}</span></div>
+        <p>Presenta la oferta con tu cuenta de proveedor. Radar no usa tus credenciales de SECOP II: la firma y el envío son del proponente.</p>
+        <ol class="kit">${steps.map((x) => `<li><b>${esc(x.title)}</b><div class="small">${esc(x.detail)}</div></li>`).join('')}</ol>
+        <div class="row">${docsBtn}${ctx.link?.url ? `<a class="btn" href="${esc(ctx.link.url)}" target="_blank" rel="noopener">${icon('ext')} Abrir el proceso en SECOP II</a>` : ''}<button class="btn pri" type="button" id="of-submit">Registrar como presentada</button><button class="btn ghost" type="button" id="of-withdraw">Retirar aprobación</button></div></div>`;
+      wireOffer(el);
+    });
+    return;
+  } else {
+    el.innerHTML = `<div class="offer-box submitted stack"><div class="row"><div class="sec-title" style="margin:0">Oferta presentada</div><span class="tag ok">Presentada</span><span class="spacer"></span><span class="small muted">${esc(fmtDateTime(c.offer_submitted_at))}</span></div>
+      <p>Comprobante: <b>${esc(c.offer?.receipt || '—')}</b>. Haz seguimiento a observaciones, evaluación y adjudicación en SECOP II.</p><div class="row">${docsBtn}</div></div>`;
+  }
+  wireOffer(el);
+}
+
+function wireOffer(el) {
+  $('#of-docx', el)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const { buildOfferDocx } = await import('../lib/offer.js');
+    const blob = await buildOfferDocx({ caseRow: ctx.caseRow, report: ctx.report, profile: state.profile, link: ctx.link });
+    download(`oferta-borradores-${(ctx.row.referencia_del_proceso || ctx.id).replace(/[^\w-]+/g, '_').slice(0, 60)}.docx`, blob);
+  }));
+  const act = async (action, dialog) => {
+    const note = await confirmDialog(dialog);
+    if (!note) return;
+    try {
+      ctx.caseRow = await q(sb.rpc('offer_action', { p_case: ctx.caseRow.id, p_action: action, p_note: note.trim() }));
+      await loadCase(); paintCase(); paintOffer(); paintSteps(); paintTrack(); loadCases();
+      toast({ prepare: 'Borradores listos para tu aprobación', approve: 'Oferta aprobada. Sigue el kit para presentarla en SECOP II.', submit: 'Oferta registrada como presentada', withdraw: 'Borradores retirados' }[action]);
+    } catch (err) { toastError(err); }
+  };
+  $('#of-prepare', el)?.addEventListener('click', () => act('prepare', { title: 'Preparar borradores de la oferta', body: ctx.report?.viable ? 'Radar diligencia los formatos con tu perfil y el proceso y los deja para tu aprobación.' : 'El dictamen todavía no es viable. Explica por qué la empresa decide preparar la oferta de todas formas.', confirmText: 'Preparar', input: { label: 'Motivo', multiline: true, min: 5, max: 500, placeholder: ctx.report?.viable ? 'Ej.: Dictamen viable, preparar oferta' : 'Ej.: Tenemos el soporte de experiencia en físico y lo cargaremos' } }));
+  $('#of-approve', el)?.addEventListener('click', () => act('approve', { title: 'Aprobar la oferta', body: 'Confirmas que revisaste los borradores, completaste los valores y que la oferta puede presentarse en SECOP II. Queda registrado con tu nombre y la fecha.', confirmText: 'Aprobar oferta', input: { label: 'Nombre y cargo de quien aprueba', min: 5, max: 200, placeholder: 'Ej.: Ana Pérez, representante legal' } }));
+  $('#of-submit', el)?.addEventListener('click', () => act('submit', { title: 'Registrar oferta presentada', body: 'Registra el número o la referencia del comprobante de envío que genera SECOP II.', confirmText: 'Registrar', input: { label: 'Comprobante de SECOP II', min: 5, max: 500, placeholder: 'Ej.: Oferta CO1.BID.1234567 enviada 02/12/2026 10:15' } }));
+  $('#of-withdraw', el)?.addEventListener('click', () => act('withdraw', { title: 'Retirar', body: 'Los borradores vuelven a estado inicial. Puedes prepararlos de nuevo más adelante.', confirmText: 'Retirar', danger: true, input: { label: 'Motivo', multiline: true, min: 5, max: 500 } }));
 }
 
 function paintLink() {
@@ -180,10 +276,11 @@ function paintCase() {
     el.innerHTML = `<div class="sec-title">Análisis documental</div>
       <p>Abre un caso para listar los documentos oficiales del proceso, cargar el pliego y obtener requisitos citados, cumplimiento acreditado y un informe Word.</p>
       <div class="row"><button class="btn pri" id="sh-opencase" type="button">Abrir caso de análisis</button></div>`;
-    $('#sh-opencase', el).onclick = (e) => busy(e.currentTarget, async () => { const r = await fn('case-open', { processId: ctx.id, origin: 'manual' }); ctx.caseRow = r.case; await loadCase(); paintCase(); paintSteps(); refreshCounts(); toast('Caso abierto'); });
+    $('#sh-opencase', el).onclick = (e) => busy(e.currentTarget, async () => { const r = await fn('case-open', { processId: ctx.id, origin: 'manual' }); ctx.caseRow = r.case; await loadCase(); paintEstimate(); paintCase(); paintSteps(); refreshCounts(); loadCases(); toast('Caso abierto'); });
     return;
   }
   const [stLabel, stCls] = CASE_STATUS[c.status] || [c.status, ''];
+  const cs = caseState({ ...c, score: c.estimate?.score ?? null, verdict: ctx.report?.verdict || null, viable: !!ctx.report?.viable, identified: ctx.report?.identified_score ?? null });
   const ir = c.initial_review || {};
   const off = (c.official_documents || []).filter((x) => !x.contract);
   const exp = ctx.docs.filter((x) => x.kind === 'expediente');
@@ -192,7 +289,7 @@ function paintCase() {
   const working = ACTIVE.includes(c.status);
   const rep = ctx.report;
   el.innerHTML = `
-    <div class="row"><div class="sec-title" style="margin:0">Análisis documental</div><span class="tag ${stCls}">${esc(stLabel)}</span><span class="spacer"></span><span class="small muted">Actividad ${esc(ago(c.last_activity_at))}</span></div>
+    <div class="row"><div class="sec-title" style="margin:0">Análisis documental</div><span class="tag ${cs.cls}">${esc(cs.label)}</span>${cs.key !== 'working' && stLabel !== cs.label ? `<span class="tag ${stCls}">${esc(stLabel)}</span>` : ''}${c.auto ? '<span class="tag">Abierto automáticamente</span>' : ''}<span class="spacer"></span><span class="small muted">Actividad ${esc(ago(c.last_activity_at))}</span></div>
     ${c.stage_note ? `<p class="small muted">${esc(c.stage_note)}</p>` : ''}
     ${working ? '<div class="progress"><span style="width:60%"></span></div><p class="small muted">Puedes cerrar la ficha; el resultado llegará a tu bandeja de alertas.</p>' : ''}
     ${ir.missing?.length ? `<div class="note warn"><b>Datos del perfil que faltan para acreditar requisitos habituales:</b> ${esc(ir.missing.join(', '))}. <a href="#/mi-perfil">Completar perfil</a></div>` : ''}
@@ -227,7 +324,7 @@ function paintCase() {
 
     <div class="stack"><div class="sec-title" style="margin:0">Decisión de la empresa</div>
       ${closed ? '<div class="note bad">El caso está cerrado como no viable por decisión empresarial. Se conserva el dictamen.</div>' : `<div class="row"><button class="btn" data-decide="continue" type="button">Continuar / actualizar</button><button class="btn" data-decide="pause" type="button" ${c.status === 'paused' ? 'disabled' : ''}>Pausar</button><button class="btn danger" data-decide="discard" type="button">Marcar no viable</button></div>`}
-      ${ctx.decisions.length ? `<ul class="small" style="margin:0;padding-left:18px">${ctx.decisions.map((d) => `<li><b>${esc({ continue: 'Continuar', pause: 'Pausa', discard: 'No viable' }[d.action])}</b> · ${esc(fmtDateTime(d.created_at))}: ${esc(d.reason)}</li>`).join('')}</ul>` : ''}
+      ${ctx.decisions.length ? `<ul class="small" style="margin:0;padding-left:18px">${ctx.decisions.map((d) => `<li><b>${esc({ continue: 'Continuar', pause: 'Pausa', discard: 'No viable', prepare_offer: 'Borradores preparados', approve_offer: 'Oferta aprobada', submit_offer: 'Oferta presentada', withdraw_offer: 'Oferta retirada' }[d.action] || d.action)}</b> · ${esc(fmtDateTime(d.created_at))}: ${esc(d.reason)}</li>`).join('')}</ul>` : ''}
     </div>`;
 
   // Eventos
@@ -334,11 +431,17 @@ async function uploadFiles(files, kind, reqKey, queueEl) {
   }
   if (!uploaded) return;
   await loadCase();
-  if (kind === 'soporte' && ctx.report && ['ready', 'attention'].includes(ctx.caseRow.status)) {
-    try { await requestAnalysis(true); toast('Soporte guardado. Se encoló una nueva revisión.'); return; } catch (e) { toastError(e); }
+  // Análisis automático: con texto legible del expediente, cada carga dispara (o encadena) una nueva revisión.
+  const readable = ctx.docs.some((x) => x.kind === 'expediente' && x.text_chars > 0);
+  const st = ctx.caseRow.status;
+  if (readable && ['awaiting_documents', 'ready', 'attention'].includes(st)) {
+    try { await requestAnalysis(true); toast(`${uploaded} archivo${uploaded === 1 ? '' : 's'} cargado${uploaded === 1 ? '' : 's'}. Análisis automático en curso.`); return; } catch (e) { toastError(e); }
+  } else if (readable && ACTIVE.includes(st)) {
+    toast('Archivos cargados. Al terminar el análisis en curso, Radar vuelve a analizar con ellos.');
+  } else {
+    toast(`${uploaded} archivo${uploaded === 1 ? '' : 's'} cargado${uploaded === 1 ? '' : 's'}`);
   }
-  toast(`${uploaded} archivo${uploaded === 1 ? '' : 's'} cargado${uploaded === 1 ? '' : 's'}`);
-  paintCase(); paintSteps();
+  paintCase(); paintSteps(); loadCases();
 }
 
 async function pickSupport(reqKey, name) {
@@ -360,7 +463,7 @@ async function deleteDoc(id) {
   try {
     await sb.storage.from('expedientes').remove([d.storage_path, d.text_path].filter(Boolean));
     await q(sb.from('case_documents').delete().eq('id', id));
-    await loadCase(); paintCase(); toast('Archivo eliminado');
+    await loadCase(); paintCase(); loadCases(); toast('Archivo eliminado');
   } catch (e) { toastError(e); }
 }
 
@@ -368,7 +471,7 @@ async function requestAnalysis(silent = false) {
   const c = await q(sb.rpc('request_analysis', { p_case: ctx.caseRow.id }));
   ctx.caseRow = c;
   try { await fn('analyze', { caseId: c.id }); } catch (e) { if (!silent) toast(e.message, 'err'); }
-  await loadCase(); paintCase(); paintSteps(); refreshCounts();
+  await loadCase(); paintCase(); paintSteps(); refreshCounts(); loadCases();
   if (!silent) toast('Análisis en curso. Te avisaremos en la bandeja.');
 }
 
@@ -377,7 +480,7 @@ async function poll() {
   const prev = ctx.caseRow.status;
   try { await loadCase(); } catch { /* reintento en el siguiente turno */ }
   if (!ctx) return;
-  if (ctx.caseRow.status !== prev || !ACTIVE.includes(ctx.caseRow.status)) { paintCase(); paintSteps(); refreshCounts(); if (ctx.caseRow.status === 'ready') toast('Informe disponible'); }
+  if (ctx.caseRow.status !== prev || !ACTIVE.includes(ctx.caseRow.status)) { paintEstimate(); paintCase(); paintOffer(); paintSteps(); refreshCounts(); loadCases(); if (ctx.caseRow.status === 'ready') toast(ctx.caseRow.offer_status === 'pending_approval' ? 'Caso viable: borradores de oferta listos para tu aprobación' : 'Informe disponible'); }
   else pollTimer = setTimeout(poll, 5000);
 }
 
@@ -390,7 +493,7 @@ async function decide(action) {
     await q(sb.rpc('record_decision', { p_case: ctx.caseRow.id, p_action: action, p_reason: reason.trim() }));
     await loadCase();
     if (action === 'continue' && ctx.caseRow.status === 'queued') { try { await fn('analyze', { caseId: ctx.caseRow.id }); } catch { /* lo toma el turno programado */ } await loadCase(); }
-    paintCase(); paintSteps(); refreshCounts(); toast('Decisión registrada');
+    paintCase(); paintOffer(); paintSteps(); refreshCounts(); loadCases(); toast('Decisión registrada');
   } catch (e) { toastError(e); }
 }
 
