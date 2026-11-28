@@ -33,6 +33,7 @@ export async function render(view) {
   }
   function paint() {
     const list = $('#an-list');
+    if (!list) return;
     const shown = cases.filter(matches);
     if (!shown.length) { list.innerHTML = `<div class="empty"><h2>${cases.length ? 'Nada en este filtro' : 'Aún no tienes casos'}</h2><p>Abre un proceso y pulsa «Abrir caso de análisis». Con tu perfil guardado, Radar lo hace solo al abrir un proceso afín.</p><a class="btn pri" href="#/para-mi-perfil">Ver procesos afines</a></div>`; return; }
     list.innerHTML = shown.map((c) => {

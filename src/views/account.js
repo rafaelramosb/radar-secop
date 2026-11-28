@@ -25,10 +25,11 @@ export async function render(view) {
   </div>`;
 
   fn('health', null, { auth: false, method: 'GET' }).then((h) => {
+    if (!$('#ac-health')) return; // el usuario ya cambió de sección
     $('#ac-health').innerHTML = `<div class="row"><span class="live ${h.datosAbiertos ? '' : 'off'}"></span>Datos Abiertos SECOP II: ${h.datosAbiertos ? 'disponible' : 'sin respuesta'}</div>
       <div class="row"><span class="live ${h.lastSync?.ok ? '' : 'off'}"></span>Espejo de procesos vigentes: ${h.openProcesses.toLocaleString('es-CO')} procesos · ${h.lastSync ? 'actualizado ' + esc(ago(h.lastSync.at)) : 'sin sincronizar'}</div>
       <div class="row"><span class="live ${h.ai ? '' : 'off'}"></span>Lectura asistida por IA: ${h.ai ? 'activa' : 'no configurada (se usa lectura automática por patrones)'}</div>`;
-  }).catch(() => { $('#ac-health').textContent = 'No se pudo consultar el estado del servicio.'; });
+  }).catch(() => { if ($('#ac-health')) $('#ac-health').textContent = 'No se pudo consultar el estado del servicio.'; });
 
   $('#ac-export').onclick = (e) => busy(e.currentTarget, async () => {
     const [profile, saved, rules, notifications, cases, reports] = await Promise.all([

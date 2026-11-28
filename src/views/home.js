@@ -46,6 +46,7 @@ export async function render(view) {
     q(sb.from('sync_runs').select('finished_at,ok').eq('ok', true).order('id', { ascending: false }).limit(1)).catch(() => []),
     q(sb.from('cases').select('id,process_id,status,stage_note,snapshot,last_activity_at').in('status', ['awaiting_documents', 'queued', 'reading', 'comparing', 'attention']).order('last_activity_at', { ascending: false }).limit(6)).catch(() => []),
   ]);
+  if (!$('#h-kpis')) return; // el usuario ya cambió de sección
   const terms = profileTerms(p).map(normalize).filter((t) => t.length >= 3);
   const matches = [];
   if (hasCatalog()) {

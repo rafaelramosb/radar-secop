@@ -37,6 +37,7 @@ export async function render(view) {
 
   async function paintRules() {
     const rules = await q(sb.from('alert_rules').select('*').order('created_at'));
+    if (!$('#a-rules')) return;
     $('#a-nrules').textContent = `${rules.length}/10`;
     $('#a-rules').innerHTML = rules.length ? rules.map((r) => `<div class="row" style="border:1px solid var(--line);border-radius:var(--r);padding:10px 12px">
         <div style="flex:1;min-width:220px"><b>${esc(r.name)}</b> ${r.enabled ? '<span class="tag ok">Activa</span>' : '<span class="tag">Pausada</span>'}${r.only_affinity ? ' <span class="tag acc">Solo afines</span>' : ''}
@@ -53,6 +54,7 @@ export async function render(view) {
     if (filter === 'unread') query = query.is('read_at', null); else if (filter !== 'all') query = query.eq('kind', filter);
     const items = await q(query);
     const box = $('#a-inbox');
+    if (!box) return;
     if (!items.length) { box.innerHTML = `<div class="empty" style="border:0"><p>${filter === 'all' ? 'Sin avisos todavía. Crea una alerta o pulsa «Consultar alertas ahora».' : 'Nada en este filtro.'}</p></div>`; return; }
     inboxRows.clear(); items.filter((n) => n.payload?.row?.id_del_proceso).forEach((n) => inboxRows.set(n.payload.row.id_del_proceso, n.payload.row));
     box.innerHTML = items.map((n) => { const [l, k] = KIND[n.kind] || [n.kind, '']; return `<div class="inbox-item ${n.read_at ? '' : 'unread'}" data-n="${n.id}">

@@ -13,6 +13,7 @@ export async function render(view) {
   wireCards(list, rowsById, { onToggle: () => paint() });
 
   function paint() {
+    if (!$('#t-seg')) return;
     const items = [...state.saved.values()];
     const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((k) => [k, items.filter((x) => x.status === k).length]));
     $('#t-seg').innerHTML = [['all', `Todos (${items.length})`], ...Object.entries(STATUS_LABEL).map(([k, v]) => [k, `${v} (${counts[k]})`])].map(([k, v]) => `<button type="button" data-f="${k}" aria-pressed="${filter === k}">${esc(v)}</button>`).join('');
