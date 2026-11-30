@@ -91,3 +91,17 @@ Errores encontrados en los registros de Supabase y corregidos:
 - La descarga de documentos desde SECOP II exige CAPTCHA: el usuario los descarga del portal y los carga en el caso.
 - PDF escaneados sin texto requieren OCR previo.
 - Recuperación de contraseña por correo requiere configurar SMTP propio.
+
+## v4 · 30 nov 2026 · Estado oficial, resultado y competencia
+
+Resultado en producción (Vercel): 29/29 (F01–F14), 34/34 (piloto, etapas, oferta), 27/27 pruebas unitarias; ficha sin desbordamiento en móvil.
+
+- Proceso SED-OTIC-CD-005-2026 (soporte IBM SPSS Statistics, contratación directa): Radar lo mostraba «Afín · Documentos». Ahora consulta el registro de contratos electrónicos y muestra «Ganado por tu empresa · INFORMESE SAS» ($62.980.949, en ejecución) cuando INFORMESE está registrada como empresa del grupo; si no, «Adjudicado a INFORMESE SAS».
+- Estados oficiales: recibe ofertas, observaciones, manifestación de interés, cierre vencido, en evaluación, seleccionado, adjudicado, ganado, cancelado, suspendido, contratación directa, acuerdo marco y estudio de mercado. Los que ya no reciben ofertas no piden documentos ni estiman viabilidad.
+- Flujo por modalidad (Ley 1150 de 2007, Decreto 1082 de 2015, guías de Colombia Compra Eficiente) con la etapa actual marcada.
+- Antecedentes: quién gana contratos similares (búsqueda de texto completo en contratos electrónicos, 3 años). Para IBM SPSS: INFORMESE SAS 37 contratos.
+- Documentos del expediente agrupados en «para ofertar», «referencia» y «ejecución del contrato», con lo que contiene cada uno.
+- SECOP II bloquea la descarga automatizada de archivos (verificación anti-robots de Azure, HTTP 403 desde el servidor). Radar no la evade: el usuario descarga con un clic y carga; Radar resume y cruza con el perfil.
+- Piloto: no abre contratación directa; cada 12 h revisa el estado oficial de los casos, retira los automáticos sin trabajo cuando el proceso se cierra y avisa cuando una oferta se adjudica.
+- Corregido: el botón «Recargar» usaba un manejador en línea bloqueado por la CSP; tras una publicación nueva la app recarga sola si falta un fragmento de la versión anterior.
+- Migración 0005 aplicada (resúmenes por documento, estado de IA, resultado oficial, empresas del grupo).
