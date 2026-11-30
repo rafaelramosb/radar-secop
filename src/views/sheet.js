@@ -109,6 +109,8 @@ function paint() {
       <h2>${esc(r.descripci_n_del_procedimiento || r.nombre_del_procedimiento || 'Proceso')}</h2>
       <div class="tags"><span class="due ${due.cls}">${esc(due.text)}</span>${r.modalidad_de_contratacion ? `<span class="tag">${esc(r.modalidad_de_contratacion)}</span>` : ''}${r.estado_del_procedimiento ? `<span class="tag">${esc(r.estado_del_procedimiento)}</span>` : ''}${r.fase ? `<span class="tag">${esc(r.fase)}</span>` : ''}${aff.eligible ? '<span class="tag acc">Afín a tu catálogo</span>' : ''}</div>
     </div>
+
+    <section class="journey-panel stack" id="sh-journey"></section>
     <dl class="kv">
       <div><dt>Presupuesto</dt><dd class="num">${esc(money(r.precio_base))}</dd></div>
       <div><dt>Cierre registrado</dt><dd>${esc(fmtDateTime(r.fecha_de_recepcion_de))}</dd></div>
@@ -130,8 +132,6 @@ function paint() {
       <div class="sec-title">Afinidad con tu catálogo</div>
       <p class="${aff.eligible ? '' : 'muted'}">${esc(aff.reason)}</p>
     </section>
-
-    <section class="journey-panel stack" id="sh-journey"></section>
 
     <section class="panel stack" id="sh-est"></section>
 
