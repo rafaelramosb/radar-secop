@@ -68,18 +68,23 @@ async function syncMirror() {
   return { fetched: all.length, kept: mirror.length };
 }
 
-function ruleMatches(m: Mirror, p: Record<string, string>): boolean {
+// Cada regla se prepara una vez (términos normalizados) y se evalúa contra el texto ya normalizado del espejo.
+function compileRule(p: Record<string, string>) {
   const terms = expandTerms(splitTerms(p.q)).map(normalize).filter(Boolean);
-  if (terms.length && !terms.some((t) => (' ' + normalize(m.description) + ' ').includes(' ' + t) || normalize(m.description).includes(t))) return false;
-  if (p.city && !normalize(m.city).includes(normalize(p.city))) return false;
-  if (p.entity && !normalize(m.entity).includes(normalize(p.entity))) return false;
-  if (p.department && m.department !== p.department) return false;
-  if (p.mode && m.modality !== p.mode) return false;
-  if (p.unspsc && !String(m.unspsc || '').startsWith(p.unspsc)) return false;
-  if (p.min && Number(m.budget) < Number(p.min)) return false;
-  if (p.max && Number(m.budget) > Number(p.max)) return false;
-  if (p.services === '1' && m.contract_type !== 'Prestación de servicios') return false;
-  return !!m.deadline && new Date(m.deadline).getTime() > Date.now();
+  const city = p.city ? normalize(p.city) : '', entity = p.entity ? normalize(p.entity) : '';
+  const now = Date.now();
+  return (m: Mirror): boolean => {
+    if (terms.length) { const t = ' ' + (m.norm || '') + ' '; if (!terms.some((x) => t.includes(' ' + x) || t.includes(x))) return false; }
+    if (city && !normalize(m.city).includes(city)) return false;
+    if (entity && !normalize(m.entity).includes(entity)) return false;
+    if (p.department && m.department !== p.department) return false;
+    if (p.mode && m.modality !== p.mode) return false;
+    if (p.unspsc && !String(m.unspsc || '').startsWith(p.unspsc)) return false;
+    if (p.min && Number(m.budget) < Number(p.min)) return false;
+    if (p.max && Number(m.budget) > Number(p.max)) return false;
+    if (p.services === '1' && m.contract_type !== 'Prestación de servicios') return false;
+    return !!m.deadline && new Date(m.deadline).getTime() > now;
+  };
 }
 
 const fmtMoney = (n: number) => n ? '$' + Math.round(n).toLocaleString('es-CO') : 'sin presupuesto publicado';
@@ -101,8 +106,9 @@ async function scanUsers(userIds: string[] | null, mirrorRows: Mirror[]) {
     const profile = profileMap.get(rule.user_id) || (await db.from('profiles').select('*').eq('user_id', rule.user_id).maybeSingle()).data || {};
     profileMap.set(rule.user_id, profile);
     let count = 0;
+    const matches = compileRule(rule.params || {});
     for (const m of mirrorRows) {
-      if (!ruleMatches(m, rule.params || {})) continue;
+      if (!matches(m)) continue;
       const row = fromMirror(m);
       const aff = profileAffinity(row, profile);
       if (rule.only_affinity && !aff.eligible) continue;
@@ -120,27 +126,7 @@ async function scanUsers(userIds: string[] | null, mirrorRows: Mirror[]) {
     await db.from('alert_rules').update({ last_run_at: new Date().toISOString(), last_count: count }).eq('id', rule.id);
   }
 
-  // Descubrimiento por perfil: candidatos nuevos afines al catálogo.
-  for (const [uid, profile] of profileMap) {
-    if (!profile || profile.auto_analysis === false || !(profile.catalog || []).length) continue;
-    const terms = profileTerms(profile).map(normalize).filter((t) => t.length >= 3);
-    let n = 0;
-    for (const m of mirrorRows) {
-      if (n >= 25) break;
-      if (terms.length && !terms.some((t) => m.norm.includes(t))) continue;
-      const row = fromMirror(m);
-      const aff = profileAffinity(row, profile);
-      if (!aff.eligible) continue;
-      if (profile.departments?.length && !profile.departments.includes(m.department)) continue;
-      n++;
-      notices.push({
-        user_id: uid, kind: 'profile', process_id: m.id, title: String(m.title || 'Proceso').slice(0, 300),
-        body: `${m.entity || ''} · ${fmtMoney(Number(m.budget))} · ${aff.reason}`.slice(0, 1900),
-        payload: { row: snapshot(row), affinity: aff },
-        signature: 'profile:' + m.id + ':' + (m.deadline || ''),
-      });
-    }
-  }
+  // El descubrimiento por perfil (casos y avisos de afines) lo hace la función autopilot cada 15 minutos.
 
   // Recordatorios de cierre de procesos en seguimiento (3 días o menos).
   let savedQ = db.from('saved_processes').select('user_id,process_id,snapshot,status').in('status', ['por_revisar', 'preparando']);
@@ -184,11 +170,17 @@ Deno.serve(handle(async (req) => {
   if (req.method !== 'POST') return fail(req, 'Método no permitido', 405);
   const db = admin();
   if (await isCron(req)) {
+    // Fases separadas para no exceder el presupuesto de CPU: «sync» (espejo) y «scan» (alertas y recordatorios).
+    const phase = String(((await readJson(req, 200).catch(() => ({}))) as Record<string, unknown>).phase || 'all');
+    if (phase === 'scan') {
+      const scan = await scanUsers(null, await loadMirror());
+      return json(req, { phase, ...scan });
+    }
     const { data: run } = await db.from('sync_runs').insert({ kind: 'sync' }).select('id').single();
     try {
       const sync = await syncMirror();
-      const scan = await scanUsers(null, await loadMirror());
-      const detail = { ...sync, ...scan, today: todayCO() };
+      const scan = phase === 'sync' ? {} : await scanUsers(null, await loadMirror());
+      const detail = { phase, ...sync, ...scan, today: todayCO() };
       await db.from('sync_runs').update({ finished_at: new Date().toISOString(), ok: true, detail }).eq('id', run!.id);
       return json(req, detail);
     } catch (e) {

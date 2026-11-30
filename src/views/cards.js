@@ -3,6 +3,7 @@ import { esc, icon, moneyShort, dueLabel, fmtDate, toast, toastError } from '../
 import { state, toggleSaved } from '../lib/store.js';
 import { parseCO } from '../shared/secop.js';
 import { caseState } from '../shared/casestate.js';
+import { journey, journeyHTML } from '../shared/journey.js';
 
 export function processCard(row, { affinity = null, extraTags = '', reasonOverride = '' } = {}) {
   const id = row.id_del_proceso;
@@ -12,7 +13,9 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
   const saved = state.saved.get(id);
   const place = [row.ciudad_entidad && row.ciudad_entidad !== 'No Definido' ? row.ciudad_entidad : '', row.departamento_entidad].filter(Boolean).join(', ');
   const reason = reasonOverride || (affinity ? affinity.reason : '');
-  const cs = caseState(state.cases.get(id));
+  const cc = state.cases.get(id);
+  const cs = caseState(cc);
+  const jr = cc ? journey(cc) : null;
   return `<article class="card${cs ? ' st-' + cs.key + (cs.key === 'estimated' ? ' lv-' + cs.cls : '') : ''}" data-id="${esc(id)}">
     <div class="stack" style="gap:6px;min-width:0">
       <div class="ent">${esc(row.entidad || 'Entidad sin nombre')}${place ? ' · ' + esc(place) : ''}</div>
@@ -38,7 +41,8 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
         <a class="btn sm" href="#/proceso/${encodeURIComponent(id)}" data-open="${esc(id)}">${cs ? 'Ver caso' : 'Ver proceso'}</a>
       </div>
     </div>
-    ${reason ? `<p class="reason ${affinity && !affinity.eligible ? 'weak' : ''}">${esc(reason)}</p>` : ''}
+    ${jr ? `<div class="next-step" style="grid-column:1/-1">${journeyHTML(jr, { compact: true })}<span class="who ${jr.actor === 'Radar' ? 'radar' : ''}">${jr.actor === 'Radar' ? 'Radar trabaja' : jr.actor === 'tú' ? 'Te toca' : 'Cerrado'}</span><span>${esc(jr.next)}</span></div>` : ''}
+    ${reason && !(jr && cc.status === 'discarded') ? `<p class="reason ${affinity && !affinity.eligible ? 'weak' : ''}">${esc(reason)}</p>` : ''}
   </article>`;
 }
 

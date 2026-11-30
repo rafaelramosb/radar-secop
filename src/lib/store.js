@@ -37,15 +37,18 @@ export async function refreshCounts() {
  */
 export async function loadCases() {
   if (!state.user) return state.cases;
-  const [cases, reports] = await Promise.all([
+  const [cases, reports, docs] = await Promise.all([
     q(sb.from('cases').select('id,process_id,status,offer_status,estimate_status,auto,score:estimate->score').order('last_activity_at', { ascending: false }).limit(1000)),
-    q(sb.from('reports').select('case_id,verdict,viable,identified_score,created_at').order('created_at', { ascending: false }).limit(2000)),
+    q(sb.from('reports').select('case_id,verdict,viable,identified_score,pending_pct,created_at').order('created_at', { ascending: false }).limit(2000)),
+    q(sb.from('case_documents').select('case_id').eq('kind', 'expediente').limit(5000)),
   ]);
   const latest = new Map();
   for (const r of reports || []) if (!latest.has(r.case_id)) latest.set(r.case_id, r);
+  const docCount = new Map();
+  for (const d of docs || []) docCount.set(d.case_id, (docCount.get(d.case_id) || 0) + 1);
   state.cases = new Map((cases || []).map((c) => {
     const r = latest.get(c.id);
-    return [c.process_id, { id: c.id, status: c.status, offer_status: c.offer_status, estimate_status: c.estimate_status, auto: c.auto, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null }];
+    return [c.process_id, { id: c.id, status: c.status, offer_status: c.offer_status, estimate_status: c.estimate_status, auto: c.auto, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null, docs: docCount.get(c.id) || 0 }];
   }));
   state.pendingApproval = [...state.cases.values()].filter((c) => c.offer_status === 'pending_approval').length;
   emit();

@@ -20,9 +20,11 @@ const saveFilters = (mode, f) => { try { sessionStorage.setItem(key(mode), JSON.
 
 export async function render(view, { mode }) {
   const copy = COPY[mode];
-  const defaults = { q: '', city: '', entity: '', department: '', mode: '', unspsc: '', min: '', max: '', status: 'eligible', offset: 0, onlyAffinity: false, hideClosed: true };
+  const defaults = { q: '', city: '', entity: '', department: '', mode: '', unspsc: '', min: '', max: '', status: 'eligible', offset: 0, onlyAffinity: false, hideClosed: true, minScore: '', sort: 'score' };
   let f = { ...defaults, ...(loadFilters(mode) || {}) };
-  if (mode === 'profile' && !f.q) f.q = profileTerms(state.profile).slice(0, 40).join(', ');
+  // Los términos de «Para mi perfil» siguen siempre a la versión vigente del perfil: si el perfil cambió, se reemplazan.
+  const profileQ = profileTerms(state.profile).slice(0, 40).join(', ');
+  if (mode === 'profile' && (!f.q || f.profileQ !== profileQ)) { f.q = profileQ; f.profileQ = profileQ; f.offset = 0; }
   let rows = [], rowsById = new Map(), hasMore = false, consultedAt = null;
   let pool = null; let poolStats = null; // modo «Para mi perfil» sobre el espejo de vigentes
 
@@ -41,7 +43,10 @@ export async function render(view, { mode }) {
       <label class="f">Disponibilidad<select id="s-status">
         <option value="eligible">Cierre posterior a hoy</option><option value="verify">Publicados sin fecha de cierre</option><option value="all">Todos · incluye históricos</option></select></label>
       <label class="f">Modalidad<select id="s-mode"><option value="">Todas</option>${MODALITIES.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
+      ${mode === 'profile' ? `<label class="f">Viabilidad estimada<select id="s-min-score"><option value="">Todas</option><option value="80">Alta · 80 % o más</option><option value="60">Media o alta · 60 % o más</option><option value="40">40 % o más</option><option value="1">Solo con estimación</option></select></label>
+      <label class="f">Ordenar por<select id="s-sort"><option value="score">Mayor viabilidad estimada</option><option value="deadline">Cierre más próximo</option><option value="budget">Mayor presupuesto</option><option value="recent">Publicación más reciente</option></select></label>` : ''}
     </div>
+    ${mode === 'profile' ? `<p class="small muted" style="margin:-4px 0 0">Los términos se toman de tu perfil guardado. <button class="linkish" type="button" id="s-reset-q">Usar los términos actuales de mi perfil</button></p>` : ''}
     <details class="more" ${f.city || f.entity || f.department || f.unspsc || f.min || f.max ? 'open' : ''}><summary>Más filtros</summary>
       <div class="filters" style="margin-top:12px">
         <label class="f">Ciudad de la entidad<input type="text" id="s-city" value="${esc(f.city)}" placeholder="Ej.: Bogotá"></label>
@@ -63,11 +68,12 @@ export async function render(view, { mode }) {
   <div id="s-results" class="list"></div>
   <div class="pager" id="s-pager"></div>`;
   $('#s-status').value = f.status; $('#s-mode').value = f.mode; $('#s-dep').value = f.department;
+  if ($('#s-min-score')) { $('#s-min-score').value = f.minScore || ''; $('#s-sort').value = f.sort || 'score'; }
 
   const read = () => ({
     q: $('#s-q').value.trim(), status: $('#s-status').value, mode: $('#s-mode').value, city: $('#s-city').value.trim(), entity: $('#s-entity').value.trim(),
     department: $('#s-dep').value, unspsc: $('#s-unspsc').value.trim(), min: $('#s-min').value, max: $('#s-max').value, onlyAffinity: !!$('#s-only')?.checked,
-    hideClosed: !!$('#s-hide')?.checked,
+    hideClosed: !!$('#s-hide')?.checked, minScore: $('#s-min-score')?.value || '', sort: $('#s-sort')?.value || 'score', profileQ: f.profileQ,
   });
   const closed = (id) => { const c = state.cases.get(id); return !!c && (c.status === 'discarded' || (c.verdict && /No viable/.test(c.verdict))); };
 
@@ -76,7 +82,7 @@ export async function render(view, { mode }) {
     const all = await loadOpenProcesses();
     const terms = f.q.split(',').map((x) => normalize(x)).filter((t) => t.length >= 2);
     const city = normalize(f.city), entity = normalize(f.entity);
-    const out = []; let kw = 0, el = 0, hidden = 0;
+    const out = []; let kw = 0, el = 0, hidden = 0, byScore = 0;
     for (const { row, norm } of all) {
       if (f.department && row.departamento_entidad !== f.department) continue;
       if (f.mode && row.modalidad_de_contratacion !== f.mode) continue;
@@ -93,10 +99,22 @@ export async function render(view, { mode }) {
       if (aff.eligible) el++; else kw++;
       if (f.onlyAffinity && !aff.eligible) continue;
       if (f.hideClosed && closed(row.id_del_proceso)) { hidden++; continue; }
-      out.push({ row, aff, est: aff.eligible ? estimateViability(row, state.profile) : null });
+      // La viabilidad mostrada es la del caso (afinada por IA) si existe; si no, la estimación por reglas.
+      const cc = state.cases.get(row.id_del_proceso);
+      const est = aff.eligible ? estimateViability(row, state.profile) : null;
+      const score = typeof cc?.score === 'number' ? cc.score : est ? est.score : null;
+      if (f.minScore && (score === null || score < Number(f.minScore))) { byScore++; continue; }
+      out.push({ row, aff, est, score });
     }
-    out.sort((a, b) => (b.aff.eligible - a.aff.eligible) || ((b.est?.score || 0) - (a.est?.score || 0)) || String(b.row.fecha_de_publicacion_del || '').localeCompare(String(a.row.fecha_de_publicacion_del || '')));
-    pool = out; poolStats = { total: all.length, eligible: el, keyword: kw, hidden };
+    const dl = (r) => String(r.fecha_de_recepcion_de || '9999');
+    const SORTS = {
+      score: (a, b) => (b.aff.eligible - a.aff.eligible) || ((b.score ?? -1) - (a.score ?? -1)) || dl(a.row).localeCompare(dl(b.row)),
+      deadline: (a, b) => (b.aff.eligible - a.aff.eligible) || dl(a.row).localeCompare(dl(b.row)),
+      budget: (a, b) => (b.aff.eligible - a.aff.eligible) || (Number(b.row.precio_base) || 0) - (Number(a.row.precio_base) || 0),
+      recent: (a, b) => (b.aff.eligible - a.aff.eligible) || String(b.row.fecha_de_publicacion_del || '').localeCompare(String(a.row.fecha_de_publicacion_del || '')),
+    };
+    out.sort(SORTS[f.sort] || SORTS.score);
+    pool = out; poolStats = { total: all.length, eligible: el, keyword: kw, hidden, byScore };
   }
 
   const results = $('#s-results');
@@ -161,7 +179,7 @@ export async function render(view, { mode }) {
     const st = poolStats;
     const page = pool.slice(f.offset, f.offset + PAGE_SIZE);
     $('#s-count').textContent = st.eligible ? `${st.eligible} proceso${st.eligible === 1 ? ' afín' : 's afines'} a tu catálogo` : 'Ningún proceso vigente afín a tu catálogo hoy';
-    $('#s-meta').textContent = `· entre ${st.total.toLocaleString('es-CO')} vigentes · ${st.keyword} coincidencias solo por palabra clave${st.hidden ? ` · ${st.hidden} descartados ocultos` : ''}`;
+    $('#s-meta').textContent = `· entre ${st.total.toLocaleString('es-CO')} vigentes · ${st.keyword} coincidencias solo por palabra clave${st.hidden ? ` · ${st.hidden} descartados ocultos` : ''}${st.byScore ? ` · ${st.byScore} bajo la viabilidad elegida` : ''} · mostrando ${pool.length}`;
     const advice = !st.eligible ? `<div class="note warn" style="margin-bottom:10px"><b>Hoy ningún proceso vigente corresponde a tu catálogo.</b> Radar exige que el objeto exprese una necesidad que tú ofreces. Para encontrar más oportunidades: describe el alcance de cada producto (la descripción también cuenta), agrega servicios relacionados que sí prestas —por ejemplo «Desarrollo de software a la medida», «Implementación de sistemas de información», «Mesa de ayuda»— y crea una alerta: Radar revisa cada hora los procesos nuevos. <a href="#/mi-perfil">Ajustar catálogo</a></div>` : '';
     results.innerHTML = advice + (page.length ? page.map(({ row, aff, est }) => processCard(row, {
       affinity: aff.eligible ? aff : { ...aff, reason: 'Revisión manual: coincide con tus palabras clave, sin correspondencia suficiente con el catálogo. ' + aff.reason },
@@ -179,6 +197,8 @@ export async function render(view, { mode }) {
 
   $('#sf').onsubmit = (e) => { e.preventDefault(); run(0); };
   $('#s-only')?.addEventListener('change', () => { f.onlyAffinity = $('#s-only').checked; saveFilters(mode, { ...f }); if (pool) run(0); else if (rows.length) paint(); });
+  for (const id of ['#s-min-score', '#s-sort']) $(id)?.addEventListener('change', () => { Object.assign(f, read()); saveFilters(mode, { ...f }); run(0); });
+  $('#s-reset-q')?.addEventListener('click', () => { $('#s-q').value = profileTerms(state.profile).slice(0, 40).join(', '); f.q = $('#s-q').value; f.profileQ = f.q; saveFilters(mode, { ...f }); run(0); });
   $('#s-hide').addEventListener('change', () => { f.hideClosed = $('#s-hide').checked; saveFilters(mode, { ...f }); if (pool) run(0); else if (rows.length) paint(); });
   $('#s-clear').onclick = () => { sessionStorage.removeItem(key(mode)); render(view, { mode }); };
   $('#s-csv').onclick = () => {

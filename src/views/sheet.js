@@ -7,7 +7,8 @@ import { profileAffinity } from '../shared/affinity.js';
 import { CATEGORIES } from '../shared/verdict.js';
 import { STATUS_LABEL } from './cards.js';
 import { caseState } from '../shared/casestate.js';
-import { estimateViability } from '../shared/estimate.js';
+import { estimateViability, levelOf } from '../shared/estimate.js';
+import { journey, journeyHTML } from '../shared/journey.js';
 
 const CASE_STATUS = {
   awaiting_documents: ['Esperando documentos', 'warn'], queued: ['En cola', 'acc'], reading: ['Leyendo documentos', 'acc'], comparing: ['Comparando con tu perfil', 'acc'],
@@ -130,6 +131,8 @@ function paint() {
       <p class="${aff.eligible ? '' : 'muted'}">${esc(aff.reason)}</p>
     </section>
 
+    <section class="journey-panel stack" id="sh-journey"></section>
+
     <section class="panel stack" id="sh-est"></section>
 
     <section class="panel stack" id="sh-case"></section>
@@ -139,7 +142,24 @@ function paint() {
   $('#sh-close', d).onclick = () => d.close();
   $('#sh-copy', d).onclick = async () => { const v = r.referencia_del_proceso || ctx.id; try { await navigator.clipboard.writeText(v); toast('Referencia copiada'); } catch { toast(v); } };
   $('#sh-star', d).onclick = (e) => busy(e.currentTarget, async () => { const on = await toggleSaved(r); toast(on ? 'Guardado en Mi seguimiento' : 'Retirado de Mi seguimiento'); paintTrack(); $('#sh-star', d).setAttribute('aria-pressed', on ? 'true' : 'false'); });
-  paintLink(); paintTrack(); paintEstimate(); paintCase(); paintOffer(); paintSteps();
+  paintLink(); paintTrack(); paintJourney(); paintEstimate(); paintCase(); paintOffer(); paintSteps();
+}
+
+/** Etapa actual del proceso y siguiente paso, siempre visibles arriba de la ficha. */
+function paintJourney() {
+  const el = $('#sh-journey', dlg); if (!el || !ctx) return;
+  const c = ctx.caseRow; const rep = ctx.report && ctx.report.engine !== 'decision' ? ctx.report : (ctx.report?.engine === 'decision' ? ctx.report : null);
+  const j = journey(c ? { ...c, score: c.estimate?.score ?? null, verdict: rep?.verdict || null, viable: !!rep?.viable, docs: (ctx.docs || []).filter((d) => d.kind === 'expediente').length, pendingReqs: (rep?.requirements || []).filter((r) => r.status === 'unknown').length } : null);
+  const TARGET = { 'Abrir caso': '#sh-opencase', 'Cargar documentos': '[data-drop="expediente"]', 'Revisar y aprobar': '#sh-offer', 'Abrir kit de presentación': '#sh-offer', 'Preparar borradores': '#sh-offer', 'Completar soportes': '.verdict', 'Ver brechas': '.verdict', 'Solicitar nuevo análisis': '#sh-analyze', 'Reanudar': '[data-decide="continue"]', 'Ver en SECOP II': '#sh-link' };
+  el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">¿En qué va este proceso?</div><span class="spacer"></span><span class="small muted">Etapa ${j.stage + 1} de 7</span></div>
+    ${journeyHTML(j)}
+    <div class="next-step"><span class="who ${j.actor === 'Radar' ? 'radar' : ''}">${j.actor === 'Radar' ? 'Radar trabaja' : j.actor === 'tú' ? 'Te toca' : 'Cerrado'}</span><span><b>Siguiente paso:</b> ${esc(j.next)}</span><span class="spacer"></span>${j.cta && TARGET[j.cta] ? `<button class="btn sm pri" type="button" id="sh-cta">${esc(j.cta)}</button>` : ''}</div>`;
+  $('#sh-cta', el)?.addEventListener('click', () => {
+    const t = $(TARGET[j.cta], dlg);
+    if (!t) return;
+    t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (t.matches('button')) t.focus();
+  });
 }
 
 const HAVE = { yes: 'Lo tienes', no: 'Te falta', unknown: 'Por confirmar', draft: 'Radar lo diligencia' };
@@ -270,8 +290,31 @@ function metric(report) {
     <p class="small muted">${report.coverage?.complete ? 'Cobertura documental completa.' : 'Revisión parcial: los porcentajes describen solo los requisitos identificados en los documentos leídos.'} No es probabilidad de adjudicación.</p></div>`;
 }
 
+/** Tarjeta de documento con resumen, datos clave, ubicación y ajuste al perfil. */
+function docCard(x, closed, working) {
+  const [l, k] = SRC_STATUS[x.read_status] || [x.read_status, ''];
+  const sm = x.summary_status === 'ready' ? x.summary || {} : null;
+  const fit = sm?.fit || {};
+  const lv = typeof fit.score === 'number' ? levelOf(fit.score)[3] : '';
+  return `<article class="doc-card">
+    <div class="row" style="gap:8px"><b style="overflow-wrap:anywhere">${esc(x.filename)}</b><span class="tag">${esc(x.kind === 'soporte' ? (x.requirement_key ? 'Soporte de requisito' : 'Soporte general') : DOC_TYPE_LABELS[x.doc_type] || x.doc_type)}</span><span class="tag ${k}">${esc(l)}</span><span class="spacer"></span>
+      ${typeof fit.score === 'number' ? `<span class="row small lv-${lv}" style="gap:6px"><span class="muted">${x.kind === 'soporte' ? 'Acredita' : 'Ajuste con tu perfil'}</span><span class="mini-bar" style="width:90px"><span style="width:${fit.score}%"></span></span><b class="num">${fit.score} %</b></span>` : ''}
+      ${closed ? '' : `<button class="icon-btn" data-deldoc="${x.id}" aria-label="Eliminar ${esc(x.filename)}" title="Eliminar">${icon('trash')}</button>`}</div>
+    <div class="small muted">${x.pages ? x.pages + ' págs · ' : ''}${(x.text_chars || 0).toLocaleString('es-CO')} caracteres${sm ? ' · resumen ' + (sm.engine === 'ai' ? 'con IA' : 'automático') : ''}</div>
+    ${sm ? `<p style="margin:0">${esc(sm.summary || '')}</p>
+      ${(sm.alerts || []).length ? `<div class="note warn small"><b>Atención:</b> ${sm.alerts.map(esc).join(' · ')}</div>` : ''}
+      <div class="grid2">
+        ${(fit.aligned || []).length ? `<div class="note ok small"><b>Coincide con tu empresa</b><ul>${fit.aligned.map((y) => `<li>${esc(y)}</li>`).join('')}</ul></div>` : '<div></div>'}
+        ${(fit.gaps || []).length ? `<div class="note bad small"><b>Te falta o debes preparar</b><ul>${fit.gaps.map((y) => `<li>${esc(y)}</li>`).join('')}</ul></div>` : '<div></div>'}
+      </div>
+      ${(sm.key_facts || []).length ? `<details class="more"><summary>Datos clave del documento (${sm.key_facts.length})</summary><dl class="facts" style="margin-top:8px">${sm.key_facts.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.value)}${f.loc ? ` <span class="small muted">· ${esc(f.loc)}</span>` : ''}</dd>`).join('')}</dl></details>` : ''}`
+      : `<p class="small muted" style="margin:0">${working ? 'Resumen en preparación…' : x.text_chars ? 'Se resume en el próximo análisis (arranca solo).' : 'Sin texto legible: carga una versión con texto seleccionable.'}</p>`}
+  </article>`;
+}
+
 function paintCase() {
   const el = $('#sh-case', dlg); if (!el || !ctx) return;
+  paintJourney();
   clearTimeout(pollTimer);
   const c = ctx.caseRow;
   if (!c) {
@@ -308,9 +351,7 @@ function paintCase() {
 
     <div class="stack">
       <div class="sec-title" style="margin:0">2 · Documentos cargados al caso</div>
-      ${exp.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>Archivo</th><th>Tipo</th><th>Lectura</th><th></th></tr></thead><tbody>
-        ${exp.map((x) => { const [l, k] = SRC_STATUS[x.read_status] || [x.read_status, '']; return `<tr><td style="overflow-wrap:anywhere">${esc(x.filename)}<div class="small muted">${x.pages ? x.pages + ' págs · ' : ''}${(x.text_chars || 0).toLocaleString('es-CO')} caracteres</div></td><td>${esc(DOC_TYPE_LABELS[x.doc_type] || x.doc_type)}</td><td><span class="tag ${k}">${esc(l)}</span></td><td>${closed ? '' : `<button class="icon-btn" data-deldoc="${x.id}" aria-label="Eliminar ${esc(x.filename)}" title="Eliminar">${icon('trash')}</button>`}</td></tr>`; }).join('')}
-      </tbody></table></div>` : ''}
+      ${exp.length ? `<p class="small muted">Cada documento trae un resumen práctico, sus datos clave con la ubicación en el archivo y cuánto se ajusta a tu perfil y productos.</p><div class="stack">${exp.map((x) => docCard(x, closed, working)).join('')}</div>` : ''}
       ${closed ? '' : uploader('expediente')}
     </div>
 
@@ -322,7 +363,7 @@ function paintCase() {
 
     ${rep ? reportHTML(rep, closed) : ''}
 
-    ${sup.length ? `<div class="stack"><div class="sec-title" style="margin:0">Soportes de la empresa (${sup.length})</div><div class="scroll-x"><table class="t"><tbody>${sup.map((x) => `<tr><td style="overflow-wrap:anywhere">${esc(x.filename)}</td><td class="small muted">${esc(x.requirement_key ? 'Para: ' + x.requirement_key : 'Soporte general')}</td><td><span class="tag ${(SRC_STATUS[x.read_status] || [])[1] || ''}">${esc((SRC_STATUS[x.read_status] || [x.read_status])[0])}</span></td><td>${closed ? '' : `<button class="icon-btn" data-deldoc="${x.id}" aria-label="Eliminar" title="Eliminar">${icon('trash')}</button>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    ${sup.length ? `<div class="stack"><div class="sec-title" style="margin:0">Soportes de la empresa (${sup.length})</div>${sup.map((x) => docCard(x, closed, working)).join('')}</div>` : ''}
 
     <div class="stack"><div class="sec-title" style="margin:0">Decisión de la empresa</div>
       ${closed ? '<div class="note bad">El caso está cerrado como no viable por decisión empresarial. Se conserva el dictamen.</div>' : c.offer_status === 'submitted' ? '<div class="note ok">La oferta ya fue presentada: el caso queda en seguimiento.</div>' : `<div class="row"><button class="btn" data-decide="continue" type="button">Continuar / actualizar</button><button class="btn" data-decide="pause" type="button" ${c.status === 'paused' ? 'disabled' : ''}>Pausar</button><button class="btn danger" data-decide="discard" type="button">Marcar no viable</button></div>`}

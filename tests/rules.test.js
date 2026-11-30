@@ -85,3 +85,16 @@ test('Dictamen: viable solo con cobertura completa, > 80 % y sin obligatorios pe
   assert.equal(exact80.identified, 80);
   assert.equal(exact80.viable, false);
 });
+
+test('Afinidad v2: conceptos amplios exigen un término de dominio en común', () => {
+  const cala = { catalog: [
+    { name: 'Licencias IBM SPSS Statistics', description: 'Suministro y renovación de licencias de software de análisis estadístico y predictivo.' },
+    { name: 'Capacitación presencial y en vivo en analítica', description: 'Cursos con instructor en IBM SPSS, Machine Learning e IA.' },
+  ] };
+  assert.equal(profileAffinity(row('Renovar y ampliar el licenciamiento de Adobe Creative Cloud para la transformación digital de la entidad'), cala).eligible, false);
+  assert.equal(profileAffinity(row('Prestación de servicios de capacitación a asociaciones de mineros artesanales del municipio'), cala).eligible, false);
+  assert.equal(profileAffinity(row('Mantenimiento, soporte y renovación del licenciamiento de software marca IBM para la entidad'), cala).eligible, true);
+  assert.equal(profileAffinity(row('Capacitación en machine learning y analítica predictiva para funcionarios de la secretaría'), cala).eligible, true);
+  // Una oferta genérica de licenciamiento sigue cubriendo cualquier licencia de software.
+  assert.equal(profileAffinity(row('Renovar y ampliar el licenciamiento de Adobe Creative Cloud para la transformación digital de la entidad'), { catalog: [{ name: 'Licenciamiento de software', description: '' }] }).eligible, true);
+});

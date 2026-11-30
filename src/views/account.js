@@ -28,7 +28,7 @@ export async function render(view) {
     if (!$('#ac-health')) return; // el usuario ya cambió de sección
     $('#ac-health').innerHTML = `<div class="row"><span class="live ${h.datosAbiertos ? '' : 'off'}"></span>Datos Abiertos SECOP II: ${h.datosAbiertos ? 'disponible' : 'sin respuesta'}</div>
       <div class="row"><span class="live ${h.lastSync?.ok ? '' : 'off'}"></span>Espejo de procesos vigentes: ${h.openProcesses.toLocaleString('es-CO')} procesos · ${h.lastSync ? 'actualizado ' + esc(ago(h.lastSync.at)) : 'sin sincronizar'}</div>
-      <div class="row"><span class="live ${h.ai ? '' : 'off'}"></span>Lectura asistida por IA: ${h.ai ? 'activa' : 'no configurada (se usa lectura automática por patrones)'}</div>`;
+      <div class="row"><span class="live ${h.ai ? '' : 'off'}"></span>Lectura asistida por IA: ${h.ai ? 'activa' : h.aiConfigured ? 'en pausa · ' + esc(h.aiNote || 'el proveedor no respondió') + ' Mientras tanto se usa la lectura automática por patrones.' : 'no configurada (se usa lectura automática por patrones)'}</div>`;
   }).catch(() => { if ($('#ac-health')) $('#ac-health').textContent = 'No se pudo consultar el estado del servicio.'; });
 
   $('#ac-export').onclick = (e) => busy(e.currentTarget, async () => {

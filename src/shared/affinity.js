@@ -48,31 +48,71 @@ const DIGITAL = /\b(?:software|erp|crm|chatbot|chatbots|aplicaciones|licenciamie
 
 export const tokens = (t) => [...new Set(normalize(t).split(' ').filter((w) => w.length > 3 && !STOP.has(w)))];
 
+// Conceptos amplios: por sí solos no demuestran que la oferta corresponde (capacitar en analítica ≠ capacitar mineros;
+// revender IBM SPSS ≠ revender Adobe). Exigen además compartir al menos un término de dominio con el objeto.
+const BROAD = new Set(['Licenciamiento de software', 'Capacitación', 'Dotación', 'Transporte', 'Publicidad', 'Eventos y logística']);
+const GENERIC = new Set(('licencia licencias licenciamiento renovacion renovar actualizacion actualizar suscripcion suscripciones capacitacion capacitaciones ' +
+  'analisis analitico analitica analiticas analiticos formacion presencial virtual vivo online linea curso cursos taller talleres diplomado diplomados entrenamiento venta ventas compra compras ' +
+  'instalacion configuracion asesoria consultoria acompanamiento personal equipo equipos herramienta herramientas usuarios usuario anual anuales ' +
+  'nivel niveles tipo general generales especializado especializada especializados avanzado avanzada basico basica nuevo nuevas nuevos ' +
+  'publicidad dotacion transporte eventos logistica logistico campana piezas material elementos').split(' '));
+const SHORT_OK = /^[a-z0-9]{3}$/;
+const domainTokens = (t) => [...new Set(normalize(t).split(' ').filter((w) => (w.length > 3 || (SHORT_OK.test(w) && !/^\d+$/.test(w))) && !STOP.has(w) && !GENERIC.has(w) && !['los', 'las', 'del', 'con', 'por', 'una', 'que', 'sus', 'mas', 'sin', 'ano', 'dos', 'son', 'muy'].includes(w)))];
+
+// Preparación por perfil (se reutiliza al evaluar miles de procesos).
+const PREPARED = new WeakMap();
+function prepare(profile) {
+  const cached = PREPARED.get(profile);
+  if (cached) return cached;
+  const catalog = Array.isArray(profile?.catalog) ? profile.catalog.filter((x) => x && String(x.name || '').trim()).slice(0, 20) : [];
+  const items = catalog.map((item) => {
+    const offer = normalize(item.name + ' ' + (item.description || ''));
+    const nameTokens = tokens(item.name);
+    const exactName = normalize(item.name);
+    return {
+      product: String(item.name).slice(0, 200), offerDigital: DIGITAL.test(offer),
+      concepts: CONCEPTS.filter(([, re]) => re.test(offer)),
+      nameTokens, descTokens: tokens(item.description || ''), exactName,
+      phraseable: exactName.split(' ').length >= 2 && nameTokens.length >= 2,
+      domain: domainTokens(item.name + ' ' + (item.description || '')),
+    };
+  });
+  const prepared = { items };
+  if (profile && typeof profile === 'object') PREPARED.set(profile, prepared);
+  return prepared;
+}
+
 /**
  * @param {{descripci_n_del_procedimiento?:string,nombre_del_procedimiento?:string}} row fila oficial de SECOP II
  * @param {{catalog?:Array<{name:string,description?:string}>}} profile perfil del proveedor
  */
 export function profileAffinity(row, profile) {
-  const catalog = Array.isArray(profile?.catalog) ? profile.catalog.filter((x) => x && String(x.name || '').trim()).slice(0, 20) : [];
+  const { items } = prepare(profile);
   const object = String(row?.descripci_n_del_procedimiento || row?.nombre_del_procedimiento || '').trim();
   const text = normalize(object);
   const reject = (reason) => ({ version: 2, eligible: false, matched: [], evidence: [], reason, status: 'Sin afinidad acreditada' });
   if (text.length < 25) return reject('Objeto contractual ausente o insuficiente: requiere revisión del usuario antes de analizar.');
-  if (!catalog.length) return reject('Falta un catálogo concreto en tu perfil: las palabras clave y el UNSPSC por sí solos no acreditan que prestes el servicio.');
+  if (!items.length) return reject('Falta un catálogo concreto en tu perfil: las palabras clave y el UNSPSC por sí solos no acreditan que prestes el servicio.');
   const matches = [];
   const padded = ' ' + text + ' ';
-  for (const item of catalog) {
-    const offer = normalize(item.name + ' ' + (item.description || ''));
+  const physical = PHYSICAL.test(text);
+  const head = text.split(/ para | registrando | mediante /)[0];
+  for (const it of items) {
     // Una palabra tecnológica incidental no convierte una obra o un suministro físico en oportunidad de TI.
-    if (PHYSICAL.test(text) && DIGITAL.test(offer) && !/software|aplicaciones|licenciamiento|bases? de datos|chatbot|erp|crm/.test(text.split(/ para | registrando | mediante /)[0])) continue;
-    const concepts = CONCEPTS.filter(([, re]) => re.test(offer) && re.test(text)).map(([label]) => label);
-    const nameTokens = tokens(item.name);
-    const shared = nameTokens.filter((w) => padded.includes(' ' + w + ' '));
-    const descriptive = tokens(item.description || '').filter((w) => padded.includes(' ' + w + ' '));
-    const exactName = normalize(item.name);
-    const phrase = exactName.split(' ').length >= 2 && nameTokens.length >= 2 && padded.includes(' ' + exactName + ' ');
-    const supported = concepts.length > 0 || phrase || (shared.length >= 2 && shared.length / Math.max(1, nameTokens.length) >= 0.6 && descriptive.length >= 2);
-    if (supported) matches.push({ product: String(item.name).slice(0, 200), basis: concepts.length ? concepts : phrase ? [exactName] : shared });
+    if (physical && it.offerDigital && !/software|aplicaciones|licenciamiento|bases? de datos|chatbot|erp|crm/.test(head)) continue;
+    let concepts = it.concepts.filter(([, re]) => re.test(text)).map(([label]) => label);
+    const sharedDomain = it.domain.filter((w) => padded.includes(' ' + w + ' '));
+    // Los conceptos amplios cuentan solo si además hay un término de dominio en común (o si la oferta es genérica).
+    if (concepts.length && concepts.every((c) => BROAD.has(c)) && it.domain.length && !sharedDomain.length) concepts = [];
+    const shared = it.nameTokens.filter((w) => padded.includes(' ' + w + ' '));
+    const descriptive = it.descTokens.filter((w) => padded.includes(' ' + w + ' '));
+    const phrase = it.phraseable && padded.includes(' ' + it.exactName + ' ');
+    const supported = concepts.length > 0 || phrase || (shared.length >= 2 && shared.length / Math.max(1, it.nameTokens.length) >= 0.6 && descriptive.length >= 2);
+    if (supported) {
+      const basis = concepts.length ? concepts : phrase ? [it.exactName] : shared;
+      if (concepts.length && sharedDomain.length) basis.push(...sharedDomain.slice(0, 3));
+      matches.push({ product: it.product, basis });
+    }
   }
   if (!matches.length) return reject('El objeto no permite vincular una necesidad concreta con un producto o servicio de tu catálogo. Coincidencias aisladas, títulos y UNSPSC no habilitan el análisis automático.');
   return {

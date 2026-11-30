@@ -4,7 +4,7 @@ import { admin, fail, handle, HttpError, json, readJson, userFrom, withinLimit }
 import { getProcess, officialDocuments, resolveProcessLink, snapshot } from '../_shared/secop.js';
 import { missingProfileData, profileAffinity } from '../_shared/affinity.js';
 import { estimateViability } from '../_shared/estimate.js';
-import { aiEnabled } from '../_shared/ai.ts';
+import { aiAvailable } from '../_shared/ai.ts';
 
 Deno.serve(handle(async (req) => {
   if (req.method !== 'POST') return fail(req, 'Método no permitido', 405);
@@ -40,7 +40,7 @@ Deno.serve(handle(async (req) => {
   // Viabilidad estimada antes del pliego (reglas); el piloto automático la refina con IA si hay clave.
   const estimate = estimateViability(row, profile || {});
   const estimatePatch = !existing || existing.estimate?.engine !== 'ai'
-    ? { estimate, estimate_status: aiEnabled() ? 'pending' : 'ready' } : {};
+    ? { estimate, estimate_status: (await aiAvailable()) ? 'pending' : 'ready' } : {};
   if (existing) {
     const { data, error } = await db.from('cases').update({ snapshot: snapshot(row), affinity, initial_review, official_documents: documents, last_activity_at: new Date().toISOString(), ...estimatePatch }).eq('id', existing.id).select('*').single();
     if (error) throw error;
