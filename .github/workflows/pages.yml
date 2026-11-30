@@ -28,6 +28,8 @@ jobs:
         env:
           BASE_PATH: /radar-secop/
       - run: touch dist/.nojekyll
+      # gh-pages solo tiene archivos compilados: Vercel no debe intentar compilar esa rama.
+      - run: echo '{"git":{"deploymentEnabled":false}}' > dist/vercel.json
       - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
