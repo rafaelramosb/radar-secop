@@ -85,5 +85,9 @@ test('documentos del expediente: qué es cada uno y si sirve para ofertar', () =
 
 test('términos distintivos del objeto para buscar antecedentes', () => {
   assert.deepEqual(keyTerms(SED), ['ibm', 'spss']);
-  assert.deepEqual(keyTerms({ nombre_del_procedimiento: 'Renovación del licenciamiento de Microsoft Office 365', entidad: 'ALCALDIA DE CALI' }).length > 0, true);
+  const dian = { entidad: 'DIRECCION DE IMPUESTOS Y ADUANAS NACIONALES', nombre_del_procedimiento: 'MANTENIMIENTO, SOPORTE Y RENOVACIÓN DE LA PLATAFORMA DE INFRAESTRUCTURA COMPUTACIONAL Y EL LICENCIAMIENTO DE SOFTWARE MARCA IBM PARA LA UAE-DIAN' };
+  assert.deepEqual(keyTerms(dian), ['ibm']);
+  const cala = { catalog: [{ name: 'Licencias IBM SPSS Statistics', description: 'Venta y soporte de IBM SPSS Modeler y Statistics' }] };
+  assert.deepEqual(keyTerms(SED, cala), ['ibm', 'spss']);
+  assert.ok(keyTerms({ nombre_del_procedimiento: 'Renovación del licenciamiento de Microsoft Office 365', entidad: 'ALCALDIA DE CALI' }).includes('microsoft'));
 });

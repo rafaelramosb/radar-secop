@@ -201,7 +201,7 @@ async function paintMarket() {
   const id = ctx.id;
   if (!ctx.market) {
     el.innerHTML = '<div class="small muted">Buscando quién gana contratos similares en los últimos 3 años…</div>';
-    try { const m = await marketHistory(ctx.row); if (!ctx || ctx.id !== id) return; ctx.market = m; } catch (e) { if (ctx?.id === id) el.innerHTML = `<div class="small muted">Antecedentes no disponibles: ${esc(e.message)}</div>`; return; }
+    try { const m = await marketHistory(ctx.row, { profile: state.profile }); if (!ctx || ctx.id !== id) return; ctx.market = m; } catch (e) { if (ctx?.id === id) el.innerHTML = `<div class="small muted">Antecedentes no disponibles: ${esc(e.message)}</div>`; return; }
   }
   const m = ctx.market;
   if (!m.terms.length) { el.innerHTML = ''; return; }

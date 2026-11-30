@@ -247,21 +247,35 @@ export function docRole(name, { contract = null } = {}) {
 }
 
 // ---------- Términos para buscar antecedentes ----------
-const STOP = new Set('contratar contratacion prestacion servicio servicios suministro adquisicion adquirir mantenimiento soporte licencia licencias plan anual para con que los las del por una uno entidad secretaria distrito municipio departamento educacion informacion estandar general integral apoyo gestion actualizacion renovacion compra objeto proceso vigencia correctivo preventivo bogota nacional'.split(' '));
+const STOP = new Set(('contratar contratacion prestacion servicio servicios suministro adquisicion adquirir mantenimiento soporte licencia licencias licenciamiento plan anual para con que los las del por una uno entidad secretaria distrito municipio departamento educacion informacion estandar general integral apoyo gestion actualizacion renovacion compra objeto proceso vigencia correctivo preventivo bogota nacional '
+  + 'software plataforma infraestructura tecnologia tecnologica tecnologico sistema sistemas computacional informatica equipos marca derecho derechos uso suscripcion herramienta herramientas solucion soluciones nivel niveles servicio usuarios producto productos '
+  + 'dian uae sed sas nit colombia publica publico entidades necesidades requerimientos institucional').split(' '));
 
-/** 1–2 términos distintivos del objeto (marcas, productos, siglas técnicas) para buscar contratos similares. */
-export function keyTerms(row) {
+/**
+ * 1–2 términos distintivos del objeto (marcas, productos, siglas técnicas) para buscar contratos similares.
+ * Prioriza la marca declarada («MARCA IBM»), los términos que también aparecen en el catálogo del proveedor
+ * y las siglas en mayúsculas cuando el título no está todo en mayúsculas.
+ */
+export function keyTerms(row, profile = null) {
   const title = String(row?.descripci_n_del_procedimiento || row?.nombre_del_procedimiento || '');
   const acronym = normalize(row?.entidad).split(' ').filter((w) => w.length >= 3).map((w) => w[0]).join('');
-  const raw = title.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ0-9][\wÁÉÍÓÚÑáéíóúñ.+-]*/g) || [];
-  const seen = new Set(); const caps = []; const words = [];
-  for (const w of raw) {
-    const k = normalize(w).replace(/[.+-]+$/, '');
-    if (k.length < 3 || STOP.has(k) || seen.has(k) || /^\d+$/.test(k) || k === acronym) continue;
-    seen.add(k);
-    if (/^[A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9.+-]{2,}$/.test(w) && !/^(SAS|S\.A\.S|NIT|SED|DIAN)$/.test(w)) caps.push(k); else if (k.length >= 6) words.push(k);
-  }
-  return (caps.length ? caps.slice(0, 2) : words.sort((a, b) => b.length - a.length).slice(0, 2));
+  const raw = title.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ0-9][\wÁÉÍÓÚÑáéíóúñ+]*/g) || [];
+  const allCaps = raw.filter((w) => /[a-záéíóúñ]/.test(w)).length < raw.length * 0.3;
+  const ok = (k) => k.length >= 3 && !STOP.has(k) && !/^\d+$/.test(k) && k !== acronym;
+  const out = [];
+  const add = (k) => { if (ok(k) && !out.includes(k)) out.push(k); };
+  // 1. Marca declarada en el objeto.
+  const nt = normalize(title);
+  for (const m of nt.matchAll(/\bmarca\s+([a-z0-9+]{2,})/g)) add(m[1]);
+  // 2. Términos del objeto que también están en el catálogo del proveedor (sus productos).
+  const cat = ' ' + normalize((profile?.catalog || []).map((c) => `${c.name} ${c.description || ''}`).join(' ') + ' ' + (profile?.keywords || '')) + ' ';
+  const words = [...new Set(raw.map((w) => normalize(w)))];
+  if (cat.trim()) for (const k of words.filter((k) => ok(k) && cat.includes(' ' + k + ' ')).sort((a, b) => a.length - b.length)) add(k);
+  // 3. Siglas o marcas en mayúsculas dentro de un título normal.
+  if (!allCaps) for (const w of raw) if (/^[A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9+]{2,}$/.test(w)) add(normalize(w));
+  // 4. Respaldo: las palabras más específicas (largas) del objeto.
+  if (!out.length) for (const k of words.filter((k) => ok(k) && k.length >= 7).sort((a, b) => b.length - a.length)) add(k);
+  return out.slice(0, 2);
 }
 
 // ---------- Consultas a Datos Abiertos (contratos electrónicos SECOP II) ----------
@@ -291,15 +305,16 @@ export async function awardInfo(row) {
  * Antecedentes: contratos firmados en los últimos años con objeto similar (marca, producto o sigla del objeto).
  * Devuelve quién gana, a qué valor y con qué entidades.
  */
-export async function marketHistory(row, { years = 3, limit = 40 } = {}) {
-  const terms = keyTerms(row);
-  if (!terms.length) return { terms, contracts: [], top: [] };
+export async function marketHistory(row, { years = 3, limit = 50, profile = null } = {}) {
+  const terms = keyTerms(row, profile);
+  if (!terms.length) return { terms, contracts: [], top: [], sameEntity: [] };
   const since = new Date(Date.now() - years * 365 * 864e5).toISOString().slice(0, 10);
-  const like = (t) => `upper(objeto_del_contrato) like ${quote('%' + t.toUpperCase() + '%')}`;
-  const ask = (ts) => soql(CONTRACTS_DATASET, { $select: CONTRACT_COLS, $where: `${ts.map(like).join(' AND ')} AND fecha_de_firma > '${since}'`, $order: 'fecha_de_firma DESC', $limit: String(limit) }, { timeout: 25000 });
+  // Búsqueda de texto completo (indexada, ~1 s) y verificación local de que el objeto contiene los términos.
+  const ask = async (ts) => (await soql(CONTRACTS_DATASET, { $select: CONTRACT_COLS, $q: ts.join(' '), $where: `fecha_de_firma > '${since}'`, $order: 'fecha_de_firma DESC', $limit: String(limit) }, { timeout: 20000 }))
+    .filter((c) => { const o = ' ' + normalize(c.objeto_del_contrato) + ' '; return ts.every((t) => o.includes(t)); });
   let rows = await ask(terms);
   let used = terms;
-  if (rows.length < 3 && terms.length > 1) { rows = await ask([terms[1]]); used = [terms[1]]; }
+  if (rows.length < 3 && terms.length > 1) { rows = await ask([terms[0]]); used = [terms[0]]; }
   const contracts = rows.map(mapContract).filter((c) => c.portfolio !== row.id_del_portafolio);
   const by = new Map();
   for (const c of contracts) {
