@@ -8,6 +8,7 @@ const FIELDS = [
   ['name', 'Nombre o razón social', 'input', 300, true],
   ['tax_id', 'NIT o identificación', 'input', 40],
   ['legal_rep', 'Representante legal', 'input', 300],
+  ['related_companies', 'Empresas de tu grupo (otras razones sociales)', 'textarea', 1000, false, 'Una por línea, con nombre y NIT. Radar las usa para reconocer los procesos que ganó tu empresa con otra razón social. Ej.: INFORMESE SAS · NIT 800177588'],
   ['city', 'Ciudad preferida', 'input', 150],
   ['keywords', 'Términos de búsqueda', 'textarea', 4000, true, 'Separados por comas, con las palabras que usan las entidades. Ej.: mesa de ayuda, licenciamiento Microsoft'],
   ['activity', 'Actividad, formación o especialidad', 'textarea', 8000],

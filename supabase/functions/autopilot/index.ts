@@ -10,6 +10,8 @@ import { officialDocuments, openForOffer, parseCO, resolveProcessLink, snapshot 
 import { missingProfileData, normalize, profileAffinity, profileTerms } from '../_shared/affinity.js';
 import { estimateViability, levelOf, modalityClass } from '../_shared/estimate.js';
 import { fromMirror, MIRROR_COLS } from '../_shared/mirror.js';
+import { buildAward, CONTRACTS_DATASET, procStatus } from '../_shared/procurement.js';
+import { DATASET, quote, soql } from '../_shared/secop.js';
 
 type Row = Record<string, any>;
 type Profile = Record<string, any>;
@@ -135,6 +137,61 @@ async function screenWithAI(uid: string, profile: Profile, hash: string, candida
   return out;
 }
 
+// ---------- Estado oficial de los casos (adjudicación, cierre, contratos) ----------
+const OPEN_CASE = ['awaiting_documents', 'queued', 'reading', 'comparing', 'attention', 'ready', 'paused'];
+
+/** Revisa en Datos Abiertos los casos no consultados en 12 h: estado del proceso y contratos firmados. */
+async function refreshProcStatuses(uid: string | null, budgetMs: number) {
+  const db = admin(); const started = Date.now();
+  const since = new Date(Date.now() - 12 * 36e5).toISOString();
+  let qy = db.from('cases').select('id,user_id,process_id,status,auto,offer_status,snapshot,award,proc_status').in('status', OPEN_CASE)
+    .or(`award->>checkedAt.is.null,award->>checkedAt.lt.${since}`).order('last_activity_at', { ascending: false }).limit(uid ? 60 : 120);
+  if (uid) qy = qy.eq('user_id', uid);
+  const { data: cases } = await qy;
+  if (!cases?.length) return { checked: 0, closed: 0 };
+  const profiles = new Map<string, Profile>();
+  let checked = 0; let closed = 0;
+  for (let i = 0; i < cases.length; i += 25) {
+    if (Date.now() - started > budgetMs) break;
+    const batch = cases.slice(i, i + 25);
+    let rows: Row[] = []; let contracts: Row[] = [];
+    try {
+      rows = await soql(DATASET, { $where: `id_del_proceso in (${batch.map((c: Row) => quote(c.process_id)).join(',')})`, $limit: '200', $order: 'fecha_de_ultima_publicaci DESC' });
+      const ports = [...new Set(rows.map((r) => r.id_del_portafolio).filter((x) => /^CO1\.BDOS\.\d+$/.test(x || '')))];
+      if (ports.length) contracts = await soql(CONTRACTS_DATASET, { $select: 'id_contrato,proveedor_adjudicado,documento_proveedor,valor_del_contrato,estado_contrato,fecha_de_firma,fecha_de_inicio_del_contrato,fecha_de_fin_del_contrato,nit_entidad,proceso_de_compra', $where: `proceso_de_compra in (${ports.map(quote).join(',')})`, $limit: '500' });
+    } catch (e) { console.error('estado oficial', e); break; }
+    for (const c of batch) {
+      const row = rows.find((r) => r.id_del_proceso === c.process_id);
+      if (!row) continue;
+      if (!profiles.has(c.user_id)) profiles.set(c.user_id, (await db.from('profiles').select('name,tax_id,related_companies').eq('user_id', c.user_id).maybeSingle()).data || {});
+      const mine = contracts.filter((k) => k.proceso_de_compra === row.id_del_portafolio).map((k) => ({ id: k.id_contrato, provider: k.proveedor_adjudicado, doc: k.documento_proveedor, value: Number(k.valor_del_contrato) || 0, state: k.estado_contrato, signed: k.fecha_de_firma, start: k.fecha_de_inicio_del_contrato, end: k.fecha_de_fin_del_contrato }));
+      const award = buildAward(row, mine);
+      const ps = procStatus(row, award, profiles.get(c.user_id)!);
+      const patch: Row = { snapshot: { ...(c.snapshot || {}), ...snapshot(row) }, award, proc_status: ps.key };
+      // Sin documentos ni oferta, un caso cuyo proceso ya no recibe ofertas sale de la bandeja activa.
+      if (!ps.canBid && c.status === 'awaiting_documents' && c.offer_status === 'none') {
+        const { count } = await db.from('case_documents').select('id', { count: 'exact', head: true }).eq('case_id', c.id);
+        if (!count) {
+          if (c.auto) { await db.from('cases').delete().eq('id', c.id); closed++; checked++; continue; }
+          patch.status = 'paused'; patch.stage_note = `Cerrado en SECOP II: ${ps.label}`.slice(0, 300); closed++;
+        }
+      }
+      await db.from('cases').update(patch).eq('id', c.id);
+      checked++;
+      const changed = c.proc_status !== ps.key;
+      if (changed && (ps.key === 'won' || (['awarded', 'selected', 'cancelled'].includes(ps.key) && ['submitted', 'approved', 'pending_approval'].includes(c.offer_status)))) {
+        await db.from('notifications').upsert({
+          user_id: c.user_id, kind: 'analysis', process_id: c.process_id,
+          title: (ps.key === 'won' ? `Ganado: ${ps.winner}` : ps.label).slice(0, 300),
+          body: `${String(row.descripci_n_del_procedimiento || row.nombre_del_procedimiento || '').slice(0, 300)} · ${row.entidad || ''}${ps.value ? ` · $${Math.round(ps.value).toLocaleString('es-CO')}` : ''}`.slice(0, 1900),
+          payload: { row: snapshot(row), proc: ps.key }, signature: `proc:${ps.key}:${c.process_id}`,
+        }, { onConflict: 'user_id,signature', ignoreDuplicates: true });
+      }
+    }
+  }
+  return { checked, closed };
+}
+
 // ---------- Ciclo por usuario ----------
 async function runForUser(uid: string, profile: Profile, mirror: Row[], budgetMs: number) {
   const started = Date.now();
@@ -171,7 +228,8 @@ async function runForUser(uid: string, profile: Profile, mirror: Row[], budgetMs
     const row = fromMirror(m);
     const dl = parseCO(row.fecha_de_recepcion_de);
     if (!dl || dl.getTime() < minDeadline || !openForOffer(row)) continue;
-    if (['rfi', 'amp', 'enajenacion'].includes(modalityClass(row.modalidad_de_contratacion))) continue;
+    // Sin convocatoria abierta (directa, acuerdo marco, estudio de mercado, enajenación) no hay oferta que preparar.
+    if (['rfi', 'amp', 'enajenacion', 'directa'].includes(modalityClass(row.modalidad_de_contratacion))) continue;
     const aff = profileAffinity(row, profile);
     if (aff.eligible) eligible.push({ row, aff, est: estimateViability(row, profile) });
     else if (terms.some((t: string) => (' ' + (m.norm || '') + ' ').includes(' ' + t + ' '))) keyword.push(row);
@@ -258,8 +316,9 @@ Deno.serve(handle(async (req) => {
       if (Date.now() - started > 70_000) break;
       try { results.push({ user: p.user_id, ...(await runForUser(p.user_id, p, mirror, 40_000)) }); } catch (e) { console.error('piloto', p.user_id, e); }
     }
+    const official = await refreshProcStatuses(null, 25_000);
     const estimated = await processPendingEstimates(null, Math.max(10_000, 120_000 - (Date.now() - started)));
-    return json(req, { users: users.length, results, estimated, withdrawn: results.reduce((n, r) => n + (r.withdrawn || 0), 0), ai: await aiAvailable() });
+    return json(req, { users: users.length, results, official, estimated, withdrawn: results.reduce((n, r) => n + (r.withdrawn || 0), 0), ai: await aiAvailable() });
   }
 
   const user = await userFrom(req);
@@ -281,11 +340,11 @@ Deno.serve(handle(async (req) => {
   const { data: profile } = await db.from('profiles').select('*').eq('user_id', user.id).maybeSingle();
   if (!profile || !(profile.catalog || []).length) throw new HttpError('Registra al menos un producto o servicio en tu catálogo.');
   const mirror = await loadMirror();
-  const result = await runForUser(user.id, profile, mirror, 60_000);
+  const [result, official] = await Promise.all([runForUser(user.id, profile, mirror, 60_000), refreshProcStatuses(user.id, 30_000)]);
   // Las estimaciones con IA se completan en segundo plano; la bandeja se actualiza sola.
   // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
   const aiOn = await aiAvailable();
   // @ts-ignore EdgeRuntime existe en Supabase Edge Functions
   EdgeRuntime.waitUntil(processPendingEstimates(user.id, 120_000));
-  return json(req, { ...result, ai: aiOn, openProcesses: mirror.length });
+  return json(req, { ...result, official, ai: aiOn, openProcesses: mirror.length });
 }));

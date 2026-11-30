@@ -4,6 +4,7 @@ import { state, toggleSaved } from '../lib/store.js';
 import { parseCO } from '../shared/secop.js';
 import { caseState } from '../shared/casestate.js';
 import { journey, journeyHTML } from '../shared/journey.js';
+import { procStatus } from '../shared/procurement.js';
 
 export function processCard(row, { affinity = null, extraTags = '', reasonOverride = '' } = {}) {
   const id = row.id_del_proceso;
@@ -14,14 +15,18 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
   const place = [row.ciudad_entidad && row.ciudad_entidad !== 'No Definido' ? row.ciudad_entidad : '', row.departamento_entidad].filter(Boolean).join(', ');
   const reason = reasonOverride || (affinity ? affinity.reason : '');
   const cc = state.cases.get(id);
-  const cs = caseState(cc);
-  const jr = cc ? journey(cc) : null;
+  // Estado oficial: el de la fila (más fresca) salvo que el caso ya conozca la adjudicación por los contratos.
+  const psRow = procStatus(row, null, state.profile);
+  const ps = cc?.proc?.winners?.length ? cc.proc : psRow;
+  const jr = cc ? journey({ ...cc, proc: ps }) : (ps && !['open', 'pre', 'interest'].includes(ps.key) ? journey(null, ps) : null);
+  const cs = cc ? caseState({ ...cc, proc: ps }) : null;
   return `<article class="card${cs ? ' st-' + cs.key + (cs.key === 'estimated' ? ' lv-' + cs.cls : '') : ''}" data-id="${esc(id)}">
     <div class="stack" style="gap:6px;min-width:0">
       <div class="ent">${esc(row.entidad || 'Entidad sin nombre')}${place ? ' · ' + esc(place) : ''}</div>
       <h3><a href="#/proceso/${encodeURIComponent(id)}" data-open="${esc(id)}">${esc(row.descripci_n_del_procedimiento || row.nombre_del_procedimiento || 'Proceso sin objeto publicado')}</a></h3>
       <div class="tags">
         ${cs ? `<span class="tag ${cs.cls}" title="${esc(cs.detail || 'Estado de tu caso de análisis')}">${esc(cs.label)}</span>` : ''}
+        ${ps && ps.key !== 'open' && !(cs && ['won', 'awarded', 'closedproc'].includes(cs.key)) ? `<span class="tag ${esc(ps.tone)}" title="${esc(ps.detail || 'Estado oficial en SECOP II')}">${esc(ps.label)}</span>` : ''}
         ${isNew ? '<span class="tag new">Nuevo</span>' : ''}
         ${affinity?.eligible ? '<span class="tag acc">Afín a tu catálogo</span>' : ''}
         ${saved ? `<span class="tag ok">${esc(STATUS_LABEL[saved.status] || 'Guardado')}</span>` : ''}
@@ -41,8 +46,8 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
         <a class="btn sm" href="#/proceso/${encodeURIComponent(id)}" data-open="${esc(id)}">${cs ? 'Ver caso' : 'Ver proceso'}</a>
       </div>
     </div>
-    ${jr ? `<div class="next-step" style="grid-column:1/-1">${journeyHTML(jr, { compact: true })}<span class="who ${jr.actor === 'Radar' ? 'radar' : ''}">${jr.actor === 'Radar' ? 'Radar trabaja' : jr.actor === 'tú' ? 'Te toca' : 'Cerrado'}</span><span>${esc(jr.next)}</span></div>` : ''}
-    ${reason && !(jr && cc.status === 'discarded') ? `<p class="reason ${affinity && !affinity.eligible ? 'weak' : ''}">${esc(reason)}</p>` : ''}
+    ${jr ? `<div class="next-step" style="grid-column:1/-1">${journeyHTML(jr, { compact: true })}<span class="who ${jr.actor === 'Radar' ? 'radar' : ''}">${jr.actor === 'Radar' ? 'Radar trabaja' : jr.actor === 'tú' ? 'Te toca' : jr.state === 'done' ? 'Ganado' : 'Cerrado'}</span><span>${esc(jr.next)}</span></div>` : ''}
+    ${reason && !(jr && (cc?.status === 'discarded' || jr.state === 'closed')) ? `<p class="reason ${affinity && !affinity.eligible ? 'weak' : ''}">${esc(reason)}</p>` : ''}
   </article>`;
 }
 

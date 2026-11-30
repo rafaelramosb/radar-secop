@@ -9,6 +9,7 @@ import { STATUS_LABEL } from './cards.js';
 import { caseState } from '../shared/casestate.js';
 import { estimateViability, levelOf } from '../shared/estimate.js';
 import { journey, journeyHTML } from '../shared/journey.js';
+import { procStatus, awardInfo, marketHistory, flowStep, docRole, NEED_LABEL } from '../shared/procurement.js';
 
 const CASE_STATUS = {
   awaiting_documents: ['Esperando documentos', 'warn'], queued: ['En cola', 'acc'], reading: ['Leyendo documentos', 'acc'], comparing: ['Comparando con tu perfil', 'acc'],
@@ -27,6 +28,7 @@ const SECOP_LOGIN = 'https://community.secop.gov.co/STS/Users/Login/Index';
 const ACTIVE = ['queued', 'reading', 'comparing'];
 
 let dlg; let ctx = null; let pollTimer = null;
+const normName = (v) => String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s*\(\d+\)(?=\.\w+$)/, '').replace(/[^a-z0-9.]+/g, '');
 
 function ensureDialog() {
   if (dlg) return dlg;
@@ -50,7 +52,7 @@ export async function openProcess(id, rowHint) {
   if (cur && cur !== 'proceso') sessionStorage.setItem('radar:lastRoute', cur);
   if (!location.hash.startsWith('#/proceso/')) history.pushState(null, '', '#/proceso/' + encodeURIComponent(id));
   const d = ensureDialog();
-  ctx = { id, row: rowHint || state.saved.get(id)?.snapshot || null, caseRow: null, docs: [], report: null, decisions: [], link: null };
+  ctx = { id, row: rowHint || state.saved.get(id)?.snapshot || null, caseRow: null, docs: [], report: null, decisions: [], link: null, award: null, proc: null, market: null };
   d.innerHTML = `<div class="sheet-head"><span class="mono">${esc(id)}</span><button class="icon-btn" id="sh-close" aria-label="Cerrar">${icon('close')}</button></div><div class="sheet-body"><div class="skeleton"></div><div class="skeleton"></div></div>`;
   $('#sh-close', d).onclick = () => d.close();
   if (!d.open) d.showModal();
@@ -62,7 +64,11 @@ export async function openProcess(id, rowHint) {
     if (!ctx?.row) { $('.sheet-body', d).innerHTML = `<div class="empty"><h2>No se pudo abrir el proceso</h2><p>${esc(e.message)}</p></div>`; return; }
   }
   await loadCase();
+  ctx.award = ctx.caseRow?.award?.checkedAt ? ctx.caseRow.award : null;
+  ctx.proc = procStatus(ctx.row, ctx.award, state.profile);
   paint();
+  // Resultado oficial (adjudicación y contratos firmados) desde Datos Abiertos.
+  awardInfo(ctx.row).then((a) => { if (!ctx || ctx.id !== id) return; ctx.award = a; ctx.proc = procStatus(ctx.row, a, state.profile); paintResult(); paintJourney(); paintEstimate(); paintCase(); }).catch(() => {});
   resolveProcessLink(ctx.row).then((l) => { if (ctx && ctx.id === id) { ctx.link = l; paintLink(); } }).catch(() => { if (ctx) { ctx.link = { error: 'No se pudo recuperar el enlace en este momento.' }; paintLink(); } });
   maybeAutoOpenCase();
 }
@@ -81,7 +87,7 @@ async function loadCase() {
 }
 
 async function maybeAutoOpenCase() {
-  if (!ctx || ctx.caseRow || state.profile?.auto_analysis === false) return;
+  if (!ctx || ctx.caseRow || state.profile?.auto_analysis === false || !ctx.proc?.canBid) return;
   const aff = profileAffinity(ctx.row, state.profile);
   const deadline = parseCO(ctx.row.fecha_de_recepcion_de);
   if (!aff.eligible || !deadline || deadline.getTime() < Date.now()) return;
@@ -107,10 +113,11 @@ function paint() {
     <div class="stack" style="gap:8px">
       <div class="small muted">${esc(r.entidad || '')}${r.nit_entidad ? ' · NIT ' + esc(r.nit_entidad) : ''}</div>
       <h2>${esc(r.descripci_n_del_procedimiento || r.nombre_del_procedimiento || 'Proceso')}</h2>
-      <div class="tags"><span class="due ${due.cls}">${esc(due.text)}</span>${r.modalidad_de_contratacion ? `<span class="tag">${esc(r.modalidad_de_contratacion)}</span>` : ''}${r.estado_del_procedimiento ? `<span class="tag">${esc(r.estado_del_procedimiento)}</span>` : ''}${r.fase ? `<span class="tag">${esc(r.fase)}</span>` : ''}${aff.eligible ? '<span class="tag acc">Afín a tu catálogo</span>' : ''}</div>
+      <div class="tags"><span class="due ${due.cls}">${esc(due.text)}</span>${r.modalidad_de_contratacion ? `<span class="tag">${esc(r.modalidad_de_contratacion)}</span>` : ''}${ctx.proc && ctx.proc.key !== 'open' ? `<span class="tag ${esc(ctx.proc.tone)}">${esc(ctx.proc.label)}</span>` : ''}${r.estado_del_procedimiento ? `<span class="tag">SECOP: ${esc(r.estado_del_procedimiento)}</span>` : ''}${r.fase ? `<span class="tag">${esc(r.fase)}</span>` : ''}${aff.eligible ? '<span class="tag acc">Afín a tu catálogo</span>' : ''}</div>
     </div>
 
     <section class="journey-panel stack" id="sh-journey"></section>
+    <section class="panel stack" id="sh-result"></section>
     <dl class="kv">
       <div><dt>Presupuesto</dt><dd class="num">${esc(money(r.precio_base))}</dd></div>
       <div><dt>Cierre registrado</dt><dd>${esc(fmtDateTime(r.fecha_de_recepcion_de))}</dd></div>
@@ -142,18 +149,18 @@ function paint() {
   $('#sh-close', d).onclick = () => d.close();
   $('#sh-copy', d).onclick = async () => { const v = r.referencia_del_proceso || ctx.id; try { await navigator.clipboard.writeText(v); toast('Referencia copiada'); } catch { toast(v); } };
   $('#sh-star', d).onclick = (e) => busy(e.currentTarget, async () => { const on = await toggleSaved(r); toast(on ? 'Guardado en Mi seguimiento' : 'Retirado de Mi seguimiento'); paintTrack(); $('#sh-star', d).setAttribute('aria-pressed', on ? 'true' : 'false'); });
-  paintLink(); paintTrack(); paintJourney(); paintEstimate(); paintCase(); paintOffer(); paintSteps();
+  paintLink(); paintTrack(); paintJourney(); paintResult(); paintEstimate(); paintCase(); paintOffer(); paintSteps();
 }
 
 /** Etapa actual del proceso y siguiente paso, siempre visibles arriba de la ficha. */
 function paintJourney() {
   const el = $('#sh-journey', dlg); if (!el || !ctx) return;
   const c = ctx.caseRow; const rep = ctx.report && ctx.report.engine !== 'decision' ? ctx.report : (ctx.report?.engine === 'decision' ? ctx.report : null);
-  const j = journey(c ? { ...c, score: c.estimate?.score ?? null, verdict: rep?.verdict || null, viable: !!rep?.viable, docs: (ctx.docs || []).filter((d) => d.kind === 'expediente').length, pendingReqs: (rep?.requirements || []).filter((r) => r.status === 'unknown').length } : null);
-  const TARGET = { 'Abrir caso': '#sh-opencase', 'Cargar documentos': '[data-drop="expediente"]', 'Revisar y aprobar': '#sh-offer', 'Abrir kit de presentación': '#sh-offer', 'Preparar borradores': '#sh-offer', 'Completar soportes': '.verdict', 'Ver brechas': '.verdict', 'Solicitar nuevo análisis': '#sh-analyze', 'Reanudar': '[data-decide="continue"]', 'Ver en SECOP II': '#sh-link' };
-  el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">¿En qué va este proceso?</div><span class="spacer"></span><span class="small muted">Etapa ${j.stage + 1} de 7</span></div>
+  const j = journey(c ? { ...c, score: c.estimate?.score ?? null, verdict: rep?.verdict || null, viable: !!rep?.viable, docs: (ctx.docs || []).filter((d) => d.kind === 'expediente').length, pendingReqs: (rep?.requirements || []).filter((r) => r.status === 'unknown').length } : null, ctx.proc);
+  const TARGET = { 'Abrir caso': '#sh-opencase', 'Cargar documentos': '[data-drop="expediente"]', 'Revisar y aprobar': '#sh-offer', 'Abrir kit de presentación': '#sh-offer', 'Preparar borradores': '#sh-offer', 'Completar soportes': '.verdict', 'Ver brechas': '.verdict', 'Solicitar nuevo análisis': '#sh-analyze', 'Reanudar': '[data-decide="continue"]', 'Ver en SECOP II': '#sh-link', 'Ver resultado': '#sh-result' };
+  el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">¿En qué va este proceso?</div><span class="spacer"></span><span class="small muted">${j.state === 'closed' && ctx.proc && !ctx.proc.canBid ? esc(ctx.proc.short) + ' en SECOP II' : j.state === 'done' && ctx.proc?.key === 'won' ? 'Ganado' : `Etapa ${j.stage + 1} de 7`}</span></div>
     ${journeyHTML(j)}
-    <div class="next-step"><span class="who ${j.actor === 'Radar' ? 'radar' : ''}">${j.actor === 'Radar' ? 'Radar trabaja' : j.actor === 'tú' ? 'Te toca' : 'Cerrado'}</span><span><b>Siguiente paso:</b> ${esc(j.next)}</span><span class="spacer"></span>${j.cta && TARGET[j.cta] ? `<button class="btn sm pri" type="button" id="sh-cta">${esc(j.cta)}</button>` : ''}</div>`;
+    <div class="next-step"><span class="who ${j.actor === 'Radar' ? 'radar' : ''}">${j.actor === 'Radar' ? 'Radar trabaja' : j.actor === 'tú' ? 'Te toca' : j.state === 'done' ? 'Ganado' : 'Cerrado'}</span><span><b>Siguiente paso:</b> ${esc(j.next)}</span><span class="spacer"></span>${j.cta && TARGET[j.cta] ? `<button class="btn sm pri" type="button" id="sh-cta">${esc(j.cta)}</button>` : ''}</div>`;
   $('#sh-cta', el)?.addEventListener('click', () => {
     const t = $(TARGET[j.cta], dlg);
     if (!t) return;
@@ -162,12 +169,69 @@ function paintJourney() {
   });
 }
 
+/** Resultado oficial (adjudicación, contratos, competencia), cómo se gana en esta modalidad y antecedentes del mercado. */
+function paintResult() {
+  const el = $('#sh-result', dlg); if (!el || !ctx) return;
+  const p = ctx.proc; const a = ctx.award; const r = ctx.row;
+  if (!p) { el.innerHTML = ''; return; }
+  const budget = Number(r.precio_base) || 0;
+  const pct = (v) => (budget && v ? ` <span class="small muted">(${Math.round((v / budget) * 1000) / 10} % del presupuesto)</span>` : '');
+  const winners = a?.winners || [];
+  const step = flowStep(p);
+  const f = p.flow;
+  el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">Resultado y competencia</div><span class="tag ${esc(p.tone)}">${esc(p.label)}</span><span class="spacer"></span><span class="small muted">${a ? 'Consultado ' + esc(ago(a.checkedAt)) + ' · SECOP II Datos Abiertos' : 'Consultando contratos firmados…'}</span></div>
+    ${p.key === 'won' ? `<div class="note ok"><b>SECOP II registra a ${esc(p.winner)} como contratista.</b> Es tu empresa o una de tu grupo (Mi perfil → empresas del grupo). Haz seguimiento a la ejecución y prepárate para la renovación.</div>` : ''}
+    ${p.detail && p.key !== 'won' ? `<p class="small" style="margin:0">${esc(p.detail)}</p>` : ''}
+    ${winners.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>Contratista</th><th>Valor</th><th>Estado</th><th>Fechas</th></tr></thead><tbody>
+      ${winners.map((w) => `<tr><td><b>${esc(w.name)}</b>${w.doc ? `<div class="small muted mono">NIT ${esc(w.doc)}</div>` : ''}</td><td class="num">${esc(money(w.value))}${pct(w.value)}</td><td>${esc(w.state || '—')}${w.contract ? `<div class="small muted mono">${esc(w.contract)}</div>` : ''}</td><td class="small">${w.signed ? 'Firma ' + esc(fmtDate(w.signed)) : ''}${w.start ? `<br>${esc(fmtDate(w.start))} → ${esc(fmtDate(w.end))}` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : a?.error ? `<div class="note warn small">No se pudo consultar el registro de contratos (${esc(a.error)}). Revisa el expediente en SECOP II.</div>` : ''}
+    ${a && (a.offers || a.invited || a.interested || a.justification) ? `<div class="row small" style="gap:14px">${a.offers ? `<span><b class="num">${a.offers}</b> oferta${a.offers === 1 ? '' : 's'} recibida${a.offers === 1 ? '' : 's'}</span>` : ''}${a.invited ? `<span><b class="num">${a.invited}</b> proveedor${a.invited === 1 ? '' : 'es'} invitado${a.invited === 1 ? '' : 's'}</span>` : ''}${a.interested ? `<span><b class="num">${a.interested}</b> manifestaron interés</span>` : ''}${a.justification ? `<span>Causal: ${esc(a.justification)}</span>` : ''}</div>` : ''}
+    <details class="more" ${p.canBid ? 'open' : ''}><summary>Cómo se gana: ${esc(f.label)}</summary>
+      <div class="stack" style="margin-top:8px;gap:8px">
+        <div class="grid2"><div class="note small"><b>Quién puede ofertar</b><br>${esc(f.who)}</div><div class="note small"><b>Cómo se elige al ganador</b><br>${esc(f.winner)}</div></div>
+        <ol class="flow-steps">${f.steps.map((x, i) => `<li class="${i < step ? 'done' : i === step ? 'cur' : ''}"><b>${esc(x.label)}</b><span class="small muted">${esc(x.desc)}</span></li>`).join('')}</ol>
+        <p class="small muted" style="margin:0">Fuentes: Ley 1150 de 2007, Decreto 1082 de 2015 y guías de Colombia Compra Eficiente para proveedores. La entidad puede fijar plazos propios en el cronograma: ese prevalece.</p>
+      </div></details>
+    <div class="stack" id="sh-market" style="gap:8px"></div>`;
+  paintMarket();
+}
+
+async function paintMarket() {
+  const el = $('#sh-market', dlg); if (!el || !ctx) return;
+  const id = ctx.id;
+  if (!ctx.market) {
+    el.innerHTML = '<div class="small muted">Buscando quién gana contratos similares en los últimos 3 años…</div>';
+    try { const m = await marketHistory(ctx.row); if (!ctx || ctx.id !== id) return; ctx.market = m; } catch (e) { if (ctx?.id === id) el.innerHTML = `<div class="small muted">Antecedentes no disponibles: ${esc(e.message)}</div>`; return; }
+  }
+  const m = ctx.market;
+  if (!m.terms.length) { el.innerHTML = ''; return; }
+  if (!m.contracts.length) { el.innerHTML = `<div class="small muted">Sin contratos similares firmados en los últimos 3 años para «${esc(m.terms.join(' + ').toUpperCase())}».</div>`; return; }
+  const own = (name, doc) => (ctx.proc && ownCheck(name, doc) ? ' <span class="tag ok">Tu grupo</span>' : '');
+  el.innerHTML = `<details class="more" open><summary>Antecedentes: quién gana «${esc(m.terms.join(' + ').toUpperCase())}» (${m.contracts.length} contratos, 3 años)</summary>
+    <div class="stack" style="margin-top:8px;gap:8px">
+      <div class="scroll-x"><table class="t"><thead><tr><th>Proveedor</th><th>Contratos</th><th>Valor total</th><th>Entidades</th></tr></thead><tbody>
+        ${m.top.map((t) => `<tr><td><b>${esc(t.name)}</b>${own(t.name, t.doc)}${t.doc ? `<div class="small muted mono">NIT ${esc(t.doc)}</div>` : ''}</td><td class="num">${t.wins}</td><td class="num">${esc(moneyShortS(t.value))}</td><td class="small">${esc(t.entities.join(' · '))}</td></tr>`).join('')}
+      </tbody></table></div>
+      ${m.sameEntity.length ? `<p class="small" style="margin:0"><b>Esta entidad</b> contrató antes: ${m.sameEntity.slice(0, 4).map((c) => `${esc(c.provider)} (${esc(fmtDate(c.signed))}, ${esc(moneyShortS(c.value))})`).join(' · ')}.</p>` : ''}
+      <details class="more"><summary>Últimos contratos (${Math.min(12, m.contracts.length)})</summary><div class="scroll-x" style="margin-top:6px"><table class="t"><thead><tr><th>Firma</th><th>Entidad</th><th>Contratista</th><th>Valor</th><th>Modalidad</th></tr></thead><tbody>
+        ${m.contracts.slice(0, 12).map((c) => `<tr><td class="small">${esc(fmtDate(c.signed))}</td><td class="small">${esc(c.entity)}</td><td class="small">${esc(c.provider)}${own(c.provider, c.doc)}</td><td class="num small">${esc(moneyShortS(c.value))}</td><td class="small">${esc(c.modality || '')}</td></tr>`).join('')}
+      </tbody></table></div></details>
+      <p class="small muted" style="margin:0">Fuente: SECOP II · Contratos electrónicos (Datos Abiertos). Búsqueda por términos del objeto; verifica el alcance de cada contrato.</p>
+    </div></details>`;
+}
+const moneyShortS = (v) => (v ? '$' + (v >= 1e9 ? (Math.round(v / 1e8) / 10).toLocaleString('es-CO') + ' mil M' : v >= 1e6 ? Math.round(v / 1e6).toLocaleString('es-CO') + ' M' : Math.round(v).toLocaleString('es-CO')) : '—');
+const ownCheck = (name, doc) => procStatus({ estado_del_procedimiento: 'Seleccionado', nombre_del_proveedor: name, nit_del_proveedor_adjudicado: doc }, null, state.profile)?.key === 'won';
+
 const HAVE = { yes: 'Lo tienes', no: 'Te falta', unknown: 'Por confirmar', draft: 'Radar lo diligencia' };
 
 /** Viabilidad estimada antes del pliego: la del caso (reglas o IA) o una previa calculada aquí. */
 function paintEstimate() {
   const el = $('#sh-est', dlg); if (!el || !ctx) return;
   const c = ctx.caseRow;
+  if (ctx.proc && !ctx.proc.canBid && c?.offer_status !== 'submitted') {
+    el.innerHTML = `<div class="sec-title" style="margin:0">Viabilidad estimada</div><p class="small muted" style="margin:0">No aplica: ${esc(ctx.proc.label.toLowerCase())}. Radar estima la viabilidad solo de procesos que todavía reciben ofertas.</p>`;
+    return;
+  }
   const e = c?.estimate?.score !== undefined ? c.estimate : estimateViability(ctx.row, state.profile);
   const pending = c?.estimate_status === 'pending';
   const hasReport = !!ctx.report && ctx.report.engine !== 'decision';
@@ -318,7 +382,10 @@ function paintCase() {
   clearTimeout(pollTimer);
   const c = ctx.caseRow;
   if (!c) {
-    el.innerHTML = `<div class="sec-title">Análisis documental</div>
+    const ref = ctx.proc && !ctx.proc.canBid;
+    el.innerHTML = ref ? `<div class="sec-title">Documentos del expediente</div>
+      <p class="small">Este proceso ya no recibe ofertas, así que no hay oferta que analizar. Si quieres estudiarlo (propuesta ganadora, estudio de mercado, precio), abre un caso de referencia: Radar lista sus documentos, te dice qué contiene cada uno y los resume cuando los cargas.</p>
+      <div class="row"><button class="btn" id="sh-opencase" type="button">Abrir caso de referencia</button></div>` : `<div class="sec-title">Análisis documental</div>
       <p>Abre un caso para listar los documentos oficiales del proceso, cargar el pliego y obtener requisitos citados, cumplimiento acreditado y un informe Word.</p>
       <div class="row"><button class="btn pri" id="sh-opencase" type="button">Abrir caso de análisis</button></div>`;
     $('#sh-opencase', el).onclick = (e) => busy(e.currentTarget, async () => { const r = await fn('case-open', { processId: ctx.id, origin: 'manual' }); ctx.caseRow = r.case; await loadCase(); paintEstimate(); paintCase(); paintSteps(); refreshCounts(); loadCases(); toast('Caso abierto'); });
@@ -327,7 +394,13 @@ function paintCase() {
   const [stLabel, stCls] = CASE_STATUS[c.status] || [c.status, ''];
   const cs = caseState({ ...c, score: c.estimate?.score ?? null, verdict: ctx.report?.verdict || null, viable: !!ctx.report?.viable, identified: ctx.report?.identified_score ?? null });
   const ir = c.initial_review || {};
-  const off = (c.official_documents || []).filter((x) => !x.contract);
+  // Documentos oficiales sin duplicados (SECOP repite archivos entre el proceso y el contrato), con su función.
+  const seenDoc = new Set();
+  const loadedNames = new Set(ctx.docs.map((x) => normName(x.filename)));
+  const off = (c.official_documents || []).filter((x) => { const k = normName(x.name) + ':' + x.size; if (seenDoc.has(k)) return false; seenDoc.add(k); return true; })
+    .map((x) => ({ ...x, r: docRole(x.name, { contract: x.contract }), loaded: loadedNames.has(normName(x.name)) }));
+  const groups = [['yes', 'Para preparar la oferta'], ['ref', 'Referencia: mercado, competencia y presupuesto'], ['no', 'Ejecución del contrato ya firmado']].map(([k, t]) => [k, t, off.filter((x) => x.r.need === k)]).filter(([, , l]) => l.length);
+  const keyDocs = off.filter((x) => x.r.need === 'yes');
   const exp = ctx.docs.filter((x) => x.kind === 'expediente');
   const sup = ctx.docs.filter((x) => x.kind === 'soporte');
   const closed = c.status === 'discarded';
@@ -339,13 +412,13 @@ function paintCase() {
     ${working ? '<div class="progress"><span style="width:60%"></span></div><p class="small muted">Puedes cerrar la ficha; el resultado llegará a tu bandeja de alertas.</p>' : ''}
     ${ir.missing?.length ? `<div class="note warn"><b>Datos del perfil que faltan para acreditar requisitos habituales:</b> ${esc(ir.missing.join(', '))}. <a href="#/mi-perfil">Completar perfil</a></div>` : ''}
 
-    <details class="more" ${exp.length ? '' : 'open'}><summary>1 · Documentos oficiales publicados (${off.length})</summary>
+    <details class="more" ${exp.length ? '' : 'open'}><summary>1 · Documentos del expediente en SECOP II (${off.length})${keyDocs.length ? ` · ${keyDocs.filter((x) => x.loaded).length}/${keyDocs.length} clave cargados` : ''}</summary>
       <div class="stack" style="margin-top:10px">
-        <p class="small muted">Catálogo de archivos de SECOP II asociado al portafolio del proceso. SECOP pide verificar que eres humano (captcha) la primera vez: descarga en tu navegador los documentos de la fase vigente y cárgalos abajo.</p>
+        <div class="note small"><b>¿Por qué los descargas tú?</b> SECOP II protege cada descarga con una verificación anti-robots: Radar no puede traerlos desde su servidor y no evade esa verificación. Descárgalos con un clic (tu navegador pasa la verificación) y arrástralos todos juntos abajo: Radar reconoce cada archivo, lo resume, te dice qué pide y dónde, y lo cruza con tu perfil.</div>
         ${ir.docsNote ? `<div class="note warn">${esc(ir.docsNote)}</div>` : ''}
-        ${off.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>Documento</th><th>Tipo</th><th>Publicado</th><th></th></tr></thead><tbody>
-          ${off.slice(0, 60).map((o) => `<tr><td style="overflow-wrap:anywhere">${esc(o.name)}</td><td><span class="tag">${esc(DOC_TYPE_LABELS[o.type] || 'Otro')}</span></td><td class="small">${esc(fmtDate(o.date))}</td><td><a class="btn sm" href="${esc(o.url)}" target="_blank" rel="noopener">Descargar</a></td></tr>`).join('')}
-        </tbody></table></div>` : '<p class="muted small">El catálogo de archivos aún no lista documentos para este proceso. Descárgalos directamente desde el expediente en SECOP II.</p>'}
+        ${off.length ? groups.map(([k, t, list]) => `<details class="more" ${k === 'yes' || (k === 'ref' && !keyDocs.length) ? 'open' : ''}><summary>${esc(t)} (${list.length})</summary><div class="scroll-x" style="margin-top:6px"><table class="t"><thead><tr><th>Documento</th><th>Qué contiene</th><th></th></tr></thead><tbody>
+          ${list.slice(0, 60).map((o) => `<tr><td style="overflow-wrap:anywhere;min-width:180px"><b>${esc(o.name)}</b><div class="row small" style="gap:6px;margin-top:4px"><span class="tag">${esc(o.r.label)}</span><span class="tag ${o.r.need === 'yes' ? 'acc' : ''}">${esc(NEED_LABEL[o.r.need])}</span>${o.loaded ? '<span class="tag ok">Cargado</span>' : ''}</div><div class="small muted">${esc(fmtDate(o.date))}${o.size ? ' · ' + Math.max(1, Math.round(o.size / 1024)).toLocaleString('es-CO') + ' KB' : ''}</div></td><td class="small">${esc(o.r.what)}</td><td><a class="btn sm ${o.r.need === 'yes' && !o.loaded ? 'pri' : ''}" href="${esc(o.url)}" target="_blank" rel="noopener">Descargar</a></td></tr>`).join('')}
+        </tbody></table></div></details>`).join('') : '<p class="muted small">El catálogo de archivos aún no lista documentos para este proceso. Descárgalos directamente desde el expediente en SECOP II.</p>'}
       </div>
     </details>
 

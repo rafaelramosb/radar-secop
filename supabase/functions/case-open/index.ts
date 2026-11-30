@@ -5,6 +5,7 @@ import { getProcess, officialDocuments, resolveProcessLink, snapshot } from '../
 import { missingProfileData, profileAffinity } from '../_shared/affinity.js';
 import { estimateViability } from '../_shared/estimate.js';
 import { aiAvailable } from '../_shared/ai.ts';
+import { awardInfo, procStatus } from '../_shared/procurement.js';
 
 Deno.serve(handle(async (req) => {
   if (req.method !== 'POST') return fail(req, 'Método no permitido', 405);
@@ -29,12 +30,18 @@ Deno.serve(handle(async (req) => {
   let docsNote = '';
   try { documents = await officialDocuments(row); } catch { docsNote = 'El catálogo de archivos de SECOP II no respondió; vuelve a consultar más tarde.'; }
   let link: Record<string, unknown> = {};
-  try { link = await resolveProcessLink(row); } catch { link = { error: 'No se pudo recuperar el enlace en este momento.' }; }
+  const [, award] = await Promise.all([
+    resolveProcessLink(row).then((l) => { link = l; }).catch(() => { link = { error: 'No se pudo recuperar el enlace en este momento.' }; }),
+    awardInfo(row),
+  ]);
+  // Estado oficial: si ya no recibe ofertas (adjudicado, directa, cancelado), el caso queda como referencia.
+  const ps = procStatus(row, award, profile || {});
+  const procPatch = { award, proc_status: ps.key };
   const initial_review = {
     checkedAt: new Date().toISOString(),
     missing: missingProfileData(profile || {}),
     link, docsNote,
-    next: 'Descarga del expediente los documentos de la fase vigente y cárgalos en el caso para leer requisitos y contrastarlos con tu perfil. La afinidad no es un dictamen de viabilidad.',
+    next: ps.canBid ? 'Descarga del expediente los documentos de la fase vigente y cárgalos en el caso para leer requisitos y contrastarlos con tu perfil. La afinidad no es un dictamen de viabilidad.' : `${ps.label}. No hay oferta que preparar: el caso sirve como referencia de precio y competencia.`,
   };
 
   // Viabilidad estimada antes del pliego (reglas); el piloto automático la refina con IA si hay clave.
@@ -42,14 +49,14 @@ Deno.serve(handle(async (req) => {
   const estimatePatch = !existing || existing.estimate?.engine !== 'ai'
     ? { estimate, estimate_status: (await aiAvailable()) ? 'pending' : 'ready' } : {};
   if (existing) {
-    const { data, error } = await db.from('cases').update({ snapshot: snapshot(row), affinity, initial_review, official_documents: documents, last_activity_at: new Date().toISOString(), ...estimatePatch }).eq('id', existing.id).select('*').single();
+    const { data, error } = await db.from('cases').update({ snapshot: snapshot(row), affinity, initial_review, official_documents: documents, last_activity_at: new Date().toISOString(), ...estimatePatch, ...procPatch }).eq('id', existing.id).select('*').single();
     if (error) throw error;
     return json(req, { case: data, created: false });
   }
   const { data, error } = await db.from('cases').insert({
     user_id: user.id, process_id: processId, snapshot: snapshot(row), origin, affinity, initial_review,
     official_documents: documents, status: 'awaiting_documents',
-    stage_note: 'Esperando documentos del expediente', ...estimatePatch,
+    stage_note: ps.canBid ? 'Esperando documentos del expediente' : `Referencia · ${ps.label}`.slice(0, 300), ...estimatePatch, ...procPatch,
   }).select('*').single();
   if (error) {
     if (/an.lisis activos/.test(error.message)) throw new HttpError(error.message, 409);

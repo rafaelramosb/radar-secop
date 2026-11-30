@@ -16,6 +16,9 @@ export const CASE_KEYS = {
   paused: { label: 'Pausado', cls: 'muted', rank: 9 },
   notviable: { label: 'No viable', cls: 'bad', rank: 10 },
   discarded: { label: 'Descartado', cls: 'bad', rank: 11 },
+  won: { label: 'Ganado por tu empresa', cls: 'ok', rank: 12 },
+  awarded: { label: 'Adjudicado a otro proveedor', cls: 'muted', rank: 13 },
+  closedproc: { label: 'Ya no recibe ofertas', cls: 'muted', rank: 14 },
 };
 
 /**
@@ -26,6 +29,11 @@ export function caseState(c) {
   if (!c) return null;
   const pick = (key, label, detail = '', cls) => ({ key, ...CASE_KEYS[key], ...(label ? { label } : {}), ...(cls ? { cls } : {}), detail });
   if (c.status === 'discarded') return pick('discarded', '', 'No viable por decisión empresarial');
+  // El estado oficial manda: un proceso adjudicado, cancelado o de contratación directa no admite oferta.
+  const p = c.proc;
+  if (p?.key === 'won') return pick('won', p.short, p.label);
+  if (p && ['awarded', 'selected'].includes(p.key)) return pick('awarded', c.offer_status === 'submitted' ? `No ganado · ${p.winner || 'otro proveedor'}` : p.short, p.label);
+  if (p && !p.canBid && c.offer_status !== 'submitted' && !['open', 'pre', 'interest'].includes(p.key)) return pick('closedproc', p.short, p.detail || p.label);
   if (c.offer_status === 'submitted') return pick('submitted');
   if (c.offer_status === 'approved') return pick('approved');
   if (c.offer_status === 'pending_approval') return pick('approval');

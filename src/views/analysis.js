@@ -5,6 +5,7 @@ import { $, $$, esc, toast, toastError, busy, download, ago, moneyShort, dueLabe
 import { caseState } from '../shared/casestate.js';
 import { journey, journeyHTML } from '../shared/journey.js';
 import { openProcess } from './sheet.js';
+import { procStatus } from '../shared/procurement.js';
 
 // Tablero por etapas: lo que te toca primero, luego lo que hace Radar y lo cerrado.
 const BOARD = [
@@ -15,8 +16,8 @@ const BOARD = [
   ['verdict', 'Completar dictamen', (j) => j.stage === 3 && j.state === 'active'],
   ['approval', 'Ofertas por aprobar', (j) => j.stage === 4],
   ['submit', 'Por presentar en SECOP', (j) => j.stage === 6 && j.state === 'active'],
-  ['submitted', 'Presentadas', (j) => j.state === 'done'],
-  ['closed', 'Cerrados y pausados', (j) => j.state === 'closed'],
+  ['submitted', 'Presentadas y ganadas', (j) => j.state === 'done'],
+  ['closed', 'Cerrados, adjudicados y pausados', (j) => j.state === 'closed'],
 ];
 const LEGEND = [['var(--appr)', 'Oferta por aprobar'], ['var(--ok)', 'Viable · aprobada · presentada'], ['var(--accent-2)', 'En análisis'], ['var(--warn)', 'Por verificar · estimación media'], ['var(--orange)', 'Estimación baja'], ['var(--bad)', 'No viable · descartado · muy baja'], ['var(--muted)', 'Pausado']];
 
@@ -35,7 +36,7 @@ export async function render(view) {
   let cases = [], reports = new Map(), docCount = new Map(), timer = null;
   async function load() {
     const docsQ = sb.from('case_documents').select('case_id').eq('kind', 'expediente').limit(5000);
-    cases = await q(sb.from('cases').select('id,process_id,status,stage_note,snapshot,last_activity_at,created_at,auto,estimate_status,offer_status,offer_approved_at,score:estimate->score,levelLabel:estimate->>levelLabel').order('last_activity_at', { ascending: false }).limit(300));
+    cases = await q(sb.from('cases').select('id,process_id,status,stage_note,snapshot,last_activity_at,created_at,auto,estimate_status,offer_status,offer_approved_at,award,score:estimate->score,levelLabel:estimate->>levelLabel').order('last_activity_at', { ascending: false }).limit(300));
     const ids = cases.map((c) => c.id);
     reports = new Map();
     docCount = new Map();
@@ -46,8 +47,9 @@ export async function render(view) {
     }
     loadCases();
   }
-  const stateOf = (c) => { const r = reports.get(c.id); return caseState({ ...c, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null }); };
-  const jOf = (c) => { const r = reports.get(c.id); return journey({ ...c, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, docs: docCount.get(c.id) || 0 }); };
+  const procOf = (c) => (c._proc ??= procStatus(c.snapshot || {}, c.award, state.profile));
+  const stateOf = (c) => { const r = reports.get(c.id); return caseState({ ...c, proc: procOf(c), score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null }); };
+  const jOf = (c) => { const r = reports.get(c.id); return journey({ ...c, proc: procOf(c), score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, docs: docCount.get(c.id) || 0 }); };
   const inFilter = (c) => (BOARD.find(([k]) => k === filter) || BOARD[0])[2](jOf(c));
 
   function paint() {
@@ -70,7 +72,7 @@ export async function render(view) {
         <div class="ent">${esc(s.entidad || '')} · <span class="mono">${esc(s.referencia_del_proceso || c.process_id)}</span></div>
         <h3><a href="#/proceso/${encodeURIComponent(c.process_id)}" data-open="${esc(c.process_id)}">${esc(s.descripci_n_del_procedimiento || s.nombre_del_procedimiento || c.process_id)}</a></h3>
         <div class="tags"><span class="tag ${cs.cls}">${esc(cs.label)}</span>${c.auto ? '<span class="tag">Automático</span>' : ''}${r && r.engine !== 'decision' ? `<span class="tag">${r.coverage?.complete ? 'Cobertura completa' : 'Revisión parcial'}</span>` : ''}${c.estimate_status === 'pending' ? '<span class="tag acc">IA estimando…</span>' : ''}${s.modalidad_de_contratacion ? `<span class="tag">${esc(s.modalidad_de_contratacion)}</span>` : ''}</div>
-        <div class="next-step">${journeyHTML(js.get(c.id), { compact: true })}<span class="who ${js.get(c.id).actor === 'Radar' ? 'radar' : ''}">${js.get(c.id).actor === 'Radar' ? 'Radar trabaja' : js.get(c.id).actor === 'tú' ? 'Te toca' : 'Cerrado'}</span><span>${esc(js.get(c.id).next)}</span></div>
+        <div class="next-step">${journeyHTML(js.get(c.id), { compact: true })}<span class="who ${js.get(c.id).actor === 'Radar' ? 'radar' : ''}">${js.get(c.id).actor === 'Radar' ? 'Radar trabaja' : js.get(c.id).actor === 'tú' ? 'Te toca' : js.get(c.id).state === 'done' ? 'Ganado' : 'Cerrado'}</span><span>${esc(js.get(c.id).next)}</span></div>
         ${est !== null ? `<div class="row small lv-${lv}" style="gap:10px"><span class="muted" style="white-space:nowrap">Viabilidad estimada</span><div class="mini-bar" style="max-width:220px"><span style="width:${est}%"></span></div><b class="num">${est} %</b>${r?.identified_score !== null && r?.identified_score !== undefined && r.engine !== 'decision' ? `<span class="muted">· acreditado en pliego ${r.identified_score} %</span>` : ''}</div>` : ''}
         <p class="small muted">${esc(c.stage_note || cs.detail || '')} · actividad ${esc(ago(c.last_activity_at))}</p></div>
         <div class="side-info"><span class="money">${esc(moneyShort(s.precio_base))}</span><span class="due ${due.cls}">${esc(due.text)}</span>
@@ -115,6 +117,7 @@ export function pilotSummary(r) {
   else if (r.candidates && !r.slots) parts.push('Ya tienes el máximo de casos automáticos activos: descarta o pausa alguno para abrir más.');
   if (r.keywordOnly && !r.ai) parts.push(`${r.keywordOnly} coinciden solo por palabra clave; con la clave de IA, Radar las revisa una a una.`);
   if (r.screened) parts.push(`La IA confirmó ${r.screened} candidatos por palabra clave.`);
+  if (r.official?.closed) parts.push(`${r.official.closed} caso${r.official.closed === 1 ? '' : 's'} salió de la bandeja porque el proceso ya no recibe ofertas (adjudicado, cancelado o vencido).`);
   if (r.refreshed) parts.push(`Se actualizaron ${r.refreshed} estimaciones con tu perfil actual.`);
   if (r.ai && r.created) parts.push('La IA está refinando las estimaciones.');
   return parts.join(' ');

@@ -172,7 +172,7 @@ export function openForOffer(row, now = Date.now()) {
 
 /** Copia compacta de una fila oficial para guardar en seguimiento o casos. */
 export function snapshot(r) {
-  const keep = ['id_del_proceso', 'referencia_del_proceso', 'entidad', 'nit_entidad', 'codigo_entidad', 'id_del_portafolio', 'departamento_entidad', 'ciudad_entidad', 'nombre_del_procedimiento', 'descripci_n_del_procedimiento', 'fase', 'estado_del_procedimiento', 'modalidad_de_contratacion', 'tipo_de_contrato', 'codigo_principal_de_categoria', 'precio_base', 'duracion', 'unidad_de_duracion', 'fecha_de_publicacion_del', 'fecha_de_recepcion_de', 'adjudicado', 'ordenentidad'];
+  const keep = ['id_del_proceso', 'referencia_del_proceso', 'entidad', 'nit_entidad', 'codigo_entidad', 'id_del_portafolio', 'departamento_entidad', 'ciudad_entidad', 'nombre_del_procedimiento', 'descripci_n_del_procedimiento', 'fase', 'estado_del_procedimiento', 'modalidad_de_contratacion', 'tipo_de_contrato', 'codigo_principal_de_categoria', 'precio_base', 'duracion', 'unidad_de_duracion', 'fecha_de_publicacion_del', 'fecha_de_recepcion_de', 'adjudicado', 'ordenentidad', 'estado_resumen', 'nombre_del_proveedor', 'nit_del_proveedor_adjudicado', 'valor_total_adjudicacion', 'fecha_adjudicacion', 'respuestas_al_procedimiento', 'proveedores_invitados', 'proveedores_que_manifestaron', 'justificaci_n_modalidad_de', 'id_contrato'];
   const out = {};
   for (const k of keep) if (r?.[k] !== undefined && r[k] !== null) out[k] = typeof r[k] === 'string' ? r[k].slice(0, 4000) : r[k];
   const u = urlOf(r); if (u) out.urlproceso = u.slice(0, 1000);

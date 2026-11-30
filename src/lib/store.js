@@ -1,6 +1,7 @@
 // Estado compartido de la sesión: perfil, guardados y contadores de la barra lateral.
 import { sb, q } from './supa.js';
 import { snapshot } from '../shared/secop.js';
+import { procStatus } from '../shared/procurement.js';
 
 const listeners = new Set();
 export const state = { user: null, profile: null, saved: new Map(), cases: new Map(), unread: 0, activeCases: 0, pendingApproval: 0, ready: false };
@@ -38,7 +39,7 @@ export async function refreshCounts() {
 export async function loadCases() {
   if (!state.user) return state.cases;
   const [cases, reports, docs] = await Promise.all([
-    q(sb.from('cases').select('id,process_id,status,offer_status,estimate_status,auto,score:estimate->score').order('last_activity_at', { ascending: false }).limit(1000)),
+    q(sb.from('cases').select('id,process_id,status,offer_status,estimate_status,auto,score:estimate->score,award,estado_del_procedimiento:snapshot->>estado_del_procedimiento,fase:snapshot->>fase,modalidad_de_contratacion:snapshot->>modalidad_de_contratacion,fecha_de_recepcion_de:snapshot->>fecha_de_recepcion_de,nombre_del_proveedor:snapshot->>nombre_del_proveedor,nit_del_proveedor_adjudicado:snapshot->>nit_del_proveedor_adjudicado,valor_total_adjudicacion:snapshot->>valor_total_adjudicacion,adjudicado:snapshot->>adjudicado,estado_resumen:snapshot->>estado_resumen').order('last_activity_at', { ascending: false }).limit(1000)),
     q(sb.from('reports').select('case_id,verdict,viable,identified_score,pending_pct,created_at').order('created_at', { ascending: false }).limit(2000)),
     q(sb.from('case_documents').select('case_id').eq('kind', 'expediente').limit(5000)),
   ]);
@@ -48,7 +49,7 @@ export async function loadCases() {
   for (const d of docs || []) docCount.set(d.case_id, (docCount.get(d.case_id) || 0) + 1);
   state.cases = new Map((cases || []).map((c) => {
     const r = latest.get(c.id);
-    return [c.process_id, { id: c.id, status: c.status, offer_status: c.offer_status, estimate_status: c.estimate_status, auto: c.auto, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null, docs: docCount.get(c.id) || 0 }];
+    return [c.process_id, { id: c.id, status: c.status, offer_status: c.offer_status, estimate_status: c.estimate_status, auto: c.auto, score: typeof c.score === 'number' ? c.score : null, verdict: r?.verdict || null, viable: !!r?.viable, identified: r?.identified_score ?? null, docs: docCount.get(c.id) || 0, proc: procStatus(c, c.award, state.profile) }];
   }));
   state.pendingApproval = [...state.cases.values()].filter((c) => c.offer_status === 'pending_approval').length;
   emit();

@@ -1,4 +1,5 @@
--- Radar SECOP · resúmenes por documento, estado del servicio de IA y tareas en dos fases.
+-- Radar SECOP · resúmenes por documento, estado del servicio de IA, tareas en dos fases
+-- y resultado oficial del proceso (adjudicación y contratos) con empresas del grupo.
 
 -- Resumen práctico de cada documento cargado y su ajuste al perfil.
 alter table public.case_documents
@@ -30,3 +31,14 @@ revoke all on function private.invoke_function_with(text, jsonb, integer) from p
 -- cron.schedule con un nombre existente actualiza la tarea.
 select cron.schedule('radar-sync-secop', '7 * * * *', $$select private.invoke_function_with('sync-secop', '{"phase":"sync"}'::jsonb)$$);
 select cron.schedule('radar-scan-alerts', '10 * * * *', $$select private.invoke_function_with('sync-secop', '{"phase":"scan"}'::jsonb)$$);
+
+-- Resultado oficial del proceso: adjudicación y contratos firmados (SECOP II · Contratos electrónicos).
+-- proc_status: open | pre | interest | closing | evaluation | selected | awarded | won | cancelled | suspended | draft | direct | rfi | amp
+alter table public.cases
+  add column if not exists award jsonb not null default '{}'::jsonb check (pg_column_size(award) < 60000),
+  add column if not exists proc_status text check (proc_status is null or char_length(proc_status) <= 20);
+create index if not exists cases_award_checked on public.cases (((award->>'checkedAt'))) where status <> 'discarded';
+
+-- Otras razones sociales o NIT del mismo grupo empresarial: Radar reconoce los procesos ganados por el grupo.
+alter table public.profiles
+  add column if not exists related_companies text not null default '' check (char_length(related_companies) <= 1000);
