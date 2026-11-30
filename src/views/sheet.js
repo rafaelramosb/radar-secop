@@ -392,7 +392,8 @@ function paintCase() {
     return;
   }
   const [stLabel, stCls] = CASE_STATUS[c.status] || [c.status, ''];
-  const cs = caseState({ ...c, score: c.estimate?.score ?? null, verdict: ctx.report?.verdict || null, viable: !!ctx.report?.viable, identified: ctx.report?.identified_score ?? null });
+  const refOnly = !!ctx.proc && !ctx.proc.canBid && c.offer_status === 'none';
+  const cs = caseState({ ...c, proc: ctx.proc, score: c.estimate?.score ?? null, verdict: ctx.report?.verdict || null, viable: !!ctx.report?.viable, identified: ctx.report?.identified_score ?? null });
   const ir = c.initial_review || {};
   // Documentos oficiales sin duplicados (SECOP repite archivos entre el proceso y el contrato), con su función.
   const seenDoc = new Set();
@@ -410,7 +411,8 @@ function paintCase() {
     <div class="row"><div class="sec-title" style="margin:0">Análisis documental</div><span class="tag ${cs.cls}">${esc(cs.label)}</span>${cs.key !== 'working' && stLabel !== cs.label ? `<span class="tag ${stCls}">${esc(stLabel)}</span>` : ''}${c.auto ? '<span class="tag">Abierto automáticamente</span>' : ''}<span class="spacer"></span><span class="small muted">Actividad ${esc(ago(c.last_activity_at))}</span></div>
     ${c.stage_note ? `<p class="small muted">${esc(c.stage_note)}</p>` : ''}
     ${working ? '<div class="progress"><span style="width:60%"></span></div><p class="small muted">Puedes cerrar la ficha; el resultado llegará a tu bandeja de alertas.</p>' : ''}
-    ${ir.missing?.length ? `<div class="note warn"><b>Datos del perfil que faltan para acreditar requisitos habituales:</b> ${esc(ir.missing.join(', '))}. <a href="#/mi-perfil">Completar perfil</a></div>` : ''}
+    ${refOnly ? `<div class="note small"><b>Caso de referencia.</b> ${esc(ctx.proc.label)}: no hay oferta que preparar. Carga los documentos que quieras estudiar (propuesta del contratista, estudio de mercado, estudios previos) y Radar te dice qué contiene cada uno y cuánto se parece a lo que ofreces.</div>` : ''}
+    ${ir.missing?.length && !refOnly ? `<div class="note warn"><b>Datos del perfil que faltan para acreditar requisitos habituales:</b> ${esc(ir.missing.join(', '))}. <a href="#/mi-perfil">Completar perfil</a></div>` : ''}
 
     <details class="more" ${exp.length ? '' : 'open'}><summary>1 · Documentos del expediente en SECOP II (${off.length})${keyDocs.length ? ` · ${keyDocs.filter((x) => x.loaded).length}/${keyDocs.length} clave cargados` : ''}</summary>
       <div class="stack" style="margin-top:10px">
@@ -428,7 +430,7 @@ function paintCase() {
       ${closed ? '' : uploader('expediente')}
     </div>
 
-    ${closed ? '' : `<div class="stack"><div class="sec-title" style="margin:0">3 · Confirmaciones en SECOP II</div>
+    ${closed || refOnly ? '' : `<div class="stack"><div class="sec-title" style="margin:0">3 · Confirmaciones en SECOP II</div>
       <p class="small muted">Estas verificaciones solo se pueden hacer en el portal. Son necesarias para considerar la cobertura completa.</p>
       ${ATTESTATIONS.map(([k, t]) => `<label class="check"><input type="checkbox" data-att="${k}" ${c.attestations?.[k] ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}
     </div>
