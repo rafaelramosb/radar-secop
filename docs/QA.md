@@ -65,6 +65,16 @@ Fecha: 28 de noviembre de 2026. Entorno: backend de producción (Supabase `dnjst
 
 Hallazgos corregidos: la lista no se refrescaba al cerrar la ficha (ahora se recarga); un caso con oferta presentada podía descartarse (bloqueado en la RPC y oculto en la interfaz); procesos en fase de observaciones ahora advierten que aún no reciben ofertas.
 
+## v3 · 30 nov 2026 · Etapas, resúmenes por documento y correcciones de producción
+
+Resultado en el sitio publicado: 34/34 (piloto, etapas, filtros, oferta) y 29/29 (F01–F14); 20/20 pruebas unitarias.
+
+Errores encontrados en los registros de Supabase y corregidos:
+- 56 llamadas a IA rechazadas por «credit balance too low» (cuenta de Anthropic sin saldo): ahora un disyuntor pausa la IA, la app sigue con reglas y «Mi cuenta» muestra el motivo.
+- `sync-secop` terminó con «CPU Time exceeded» (HTTP 546): reglas de alerta precompiladas sobre el texto ya normalizado, fases separadas (espejo y alertas) y el descubrimiento por perfil quedó solo en el piloto.
+- Falsos positivos del piloto (p. ej. capacitación a mineros o licencias Adobe para una empresa de analítica IBM SPSS): los conceptos amplios ahora exigen un término de dominio en común; el piloto retira los casos automáticos no tocados que dejan de ser afines.
+- «Para mi perfil» conservaba términos de un perfil anterior: ahora siguen siempre al perfil guardado.
+
 ## Defectos encontrados y corregidos en QA
 
 1. El inicio mostraba 1.000 vigentes en lugar de 2.227 (tope de 1.000 filas de PostgREST): ahora pagina en paralelo.
