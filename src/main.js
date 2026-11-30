@@ -114,11 +114,25 @@ async function doRender(key) {
     await mod.render(view, { mode: r.mode, key });
     view.focus({ preventScroll: true });
     window.scrollTo(0, 0);
+    try { sessionStorage.removeItem('radar:reloaded'); } catch { /* sin almacenamiento */ }
   } catch (e) {
     console.error(e);
-    view.innerHTML = `<div class="empty"><h2>No se pudo abrir esta sección</h2><p>${esc(e.message || e)}</p><button class="btn pri" onclick="location.reload()">Recargar</button></div>`;
+    // Tras publicar una versión nueva, los fragmentos de la anterior ya no existen: se recarga una vez.
+    if (/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(String(e?.message || e))) {
+      let tried = false; try { tried = sessionStorage.getItem('radar:reloaded') === '1'; sessionStorage.setItem('radar:reloaded', '1'); } catch { /* sin almacenamiento */ }
+      if (!tried) { location.reload(); return; }
+    }
+    view.innerHTML = `<div class="empty"><h2>No se pudo abrir esta sección</h2><p>${esc(e.message || e)}</p><button class="btn pri" type="button" id="view-reload">Recargar</button></div>`;
+    $('#view-reload', view)?.addEventListener('click', () => location.reload());
+    return;
   }
 }
+
+// Vite avisa cuando un fragmento de la versión anterior ya no existe (se publicó una nueva): recarga una vez.
+window.addEventListener('vite:preloadError', (ev) => {
+  let tried = false; try { tried = sessionStorage.getItem('radar:reloaded') === '1'; sessionStorage.setItem('radar:reloaded', '1'); } catch { /* sin almacenamiento */ }
+  if (!tried) { ev.preventDefault(); location.reload(); }
+});
 
 // Supabase puede emitir SIGNED_IN más de una vez (inicio, foco de pestaña, otra pestaña):
 // se arranca una sola vez por usuario para no redibujar y borrar lo que el usuario está escribiendo.
