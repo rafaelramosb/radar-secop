@@ -1,11 +1,24 @@
-// Guía SECOP: ruta de participación, modalidades y fuentes oficiales.
+// Guía SECOP: conexión con SECOP II, ruta de participación, modalidades y fuentes oficiales.
+import { bookmarkletCode } from '../lib/secopbridge.js';
+import { $, esc, toast } from '../lib/ui.js';
+
 export async function render(view) {
   view.innerHTML = `<div class="page-head"><h1>Guía SECOP</h1><p>Orientación general para participar en procesos de SECOP II. Las reglas de cada proceso las fija su pliego o invitación y sus adendas: ante cualquier diferencia, manda el expediente oficial.</p></div>
+  <section class="panel stack pull-box" style="margin-bottom:14px"><div class="sec-title" style="margin:0">Conecta SECOP II con Radar (una sola vez)</div>
+    <p style="margin:0">SECOP II no deja que un servidor descargue sus archivos, pero tu navegador sí. Con el marcador <b>«Enviar a Radar»</b>, Radar trae los documentos del expediente directamente al caso: no descargas ni cargas nada, y el análisis arranca solo.</p>
+    <ol style="margin:0;padding-left:18px;display:grid;gap:4px">
+      <li>Muestra la barra de marcadores del navegador (Ctrl+Shift+B en Windows, Cmd+Shift+B en Mac).</li>
+      <li>Arrastra este botón a la barra: <a class="btn sm pri" id="gd-bm" href="${esc(bookmarkletCode())}">Enviar a Radar</a></li>
+      <li>En cualquier proceso de SECOP II, pulsa «Enviar a Radar». Radar abre el caso, elige pliego, estudios previos, anexos, formatos y adendas, los carga y los analiza.</li>
+      <li>Desde la ficha de un caso también puedes pulsar «Traer documentos de SECOP».</li>
+    </ol>
+    <p class="small muted" style="margin:0">El marcador funciona en tu propio navegador, solo descarga los archivos públicos del proceso abierto y no usa tus credenciales de SECOP II. Si SECOP te pide verificar que eres humano, hazlo y vuelve a pulsarlo. Permite ventanas emergentes de community.secop.gov.co.</p>
+  </section>
   <div class="grid2">
     <section class="panel stack"><div class="sec-title">Ruta de participación</div>
       <ol class="steps">
         <li><div><b>Afinidad.</b> Radar relaciona el objeto del proceso con tu catálogo y explica el motivo.</div></li>
-        <li><div><b>Lectura documental.</b> Descarga del expediente el pliego o invitación, el anexo técnico, los estudios previos, el cronograma, los formatos y las adendas, y cárgalos al caso.</div></li>
+        <li><div><b>Lectura documental.</b> Con «Enviar a Radar» o «Traer documentos de SECOP», Radar carga el pliego o invitación, el anexo técnico, los estudios previos, los formatos y las adendas, resume cada uno y lo cruza con tu perfil.</div></li>
         <li><div><b>Dictamen.</b> Radar identifica requisitos con cita y ubicación, los contrasta con tu perfil y soportes y genera el informe Word.</div></li>
         <li><div><b>Preparación.</b> Reúne formatos y soportes; adjunta en el caso lo que el análisis marque como pendiente.</div></li>
         <li><div><b>Validación de la empresa.</b> Revisa anexos, precio, vigencias, firmas, adendas y facultades del representante.</div></li>
@@ -36,4 +49,5 @@ export async function render(view) {
       </ul>
       <p class="small muted">Datos Abiertos puede tener rezagos frente al portal. La entidad y el expediente vigente determinan el estado del proceso.</p></section>
   </div>`;
+  $('#gd-bm', view)?.addEventListener('click', (e) => { e.preventDefault(); toast('Arrástralo a tu barra de marcadores y úsalo en la página del proceso en SECOP II.'); });
 }

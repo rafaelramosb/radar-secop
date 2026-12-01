@@ -105,3 +105,9 @@ Resultado en producción (Vercel): 29/29 (F01–F14), 34/34 (piloto, etapas, ofe
 - Piloto: no abre contratación directa; cada 12 h revisa el estado oficial de los casos, retira los automáticos sin trabajo cuando el proceso se cierra y avisa cuando una oferta se adjudica.
 - Corregido: el botón «Recargar» usaba un manejador en línea bloqueado por la CSP; tras una publicación nueva la app recarga sola si falta un fragmento de la versión anterior.
 - Migración 0005 aplicada (resúmenes por documento, estado de IA, resultado oficial, empresas del grupo).
+
+## v5 · 30 nov 2026 · «Enviar a Radar»: documentos de SECOP sin descargar ni cargar
+
+- Prueba real en el navegador del usuario (proceso A-SAMC-108-2026, Aeropuerto Matecaña): Radar abrió el expediente, el marcador listó 22 documentos de la página, Radar eligió los necesarios para ofertar y recibió 12 archivos; se cargaron y el análisis corrió solo.
+- Corregido en esa prueba: SECOP entrega `.doc` y `.xlsx` con tipo genérico y el almacenamiento los rechazaba (ahora el tipo se fija por extensión); prioridad pliego → estudios previos → anexo técnico → formatos; «EP» se reconoce como estudios previos; matriz de riesgos, SDP, cotizaciones y RUP de cotizantes quedan como referencia.
+- Prueba de extremo a extremo con un SECOP simulado (mismo HTML y rutas que el portal): desde la página del proceso, «Enviar a Radar» abre Radar, identifica el proceso por el noticeUID, abre el caso, recibe el archivo y lo carga (tipo `application/pdf`), sin errores de JavaScript.

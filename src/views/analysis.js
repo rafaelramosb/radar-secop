@@ -11,7 +11,7 @@ import { procStatus } from '../shared/procurement.js';
 const BOARD = [
   ['all', 'Todos', () => true],
   ['you', 'Te toca', (j) => j.actor === 'tú' && j.state === 'active'],
-  ['docs', 'Cargar documentos', (j) => j.stage === 2 && j.state === 'active'],
+  ['docs', 'Traer documentos', (j) => j.stage === 2 && j.state === 'active'],
   ['radar', 'Radar analizando', (j) => j.state === 'waiting'],
   ['verdict', 'Completar dictamen', (j) => j.stage === 3 && j.state === 'active'],
   ['approval', 'Ofertas por aprobar', (j) => j.stage === 4],

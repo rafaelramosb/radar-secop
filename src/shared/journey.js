@@ -29,7 +29,7 @@ export function journey(c, proc = c?.proc || null) {
     return { stage: 3, done: 4, state: 'active', next: n ? `Carga los soportes de los ${n} requisitos pendientes o confirma lo que falta en SECOP II: el análisis se repite solo.` : 'Confirma en SECOP II cuestionario, adendas e identidad del proceso y carga los documentos faltantes: el análisis se repite solo.', actor: 'tú', cta: 'Completar soportes' };
   }
   if (c.docs) return { stage: 3, done: 3, state: 'waiting', next: 'Documentos cargados: el análisis arranca solo en unos segundos.', actor: 'Radar', cta: '' };
-  return { stage: 2, done: base, state: 'active', next: 'Descarga del expediente en SECOP II el pliego, el anexo técnico y los estudios previos, y cárgalos aquí. El análisis arranca solo.', actor: 'tú', cta: 'Cargar documentos' };
+  return { stage: 2, done: base, state: 'active', next: 'Pulsa «Traer documentos» (o «Enviar a Radar» desde el proceso en SECOP II): Radar trae el pliego, los anexos y los estudios previos, los carga y los analiza solo.', actor: 'tú', cta: 'Traer documentos' };
 }
 
 const money = (n) => (n ? ' por $' + Math.round(n).toLocaleString('es-CO') : '');

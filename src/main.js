@@ -17,6 +17,7 @@ const ROUTES = {
   analisis: { title: 'Análisis de viabilidad', icon: 'doc', load: () => import('./views/analysis.js'), badge: 'activeCases' },
   cuenta: { title: 'Mi cuenta', icon: 'key', load: () => import('./views/account.js') },
   guia: { title: 'Guía SECOP', icon: 'book', load: () => import('./views/guide.js') },
+  recibir: { title: 'Enviar a Radar', icon: 'upload', load: () => import('./views/receive.js') },
 };
 const NAV = [
   ['Oportunidades', ['inicio', 'explorar', 'para-mi-perfil', 'servicios']],

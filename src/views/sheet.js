@@ -10,7 +10,7 @@ import { caseState } from '../shared/casestate.js';
 import { estimateViability, levelOf } from '../shared/estimate.js';
 import { journey, journeyHTML } from '../shared/journey.js';
 import { procStatus, awardInfo, marketHistory, flowStep, docRole, NEED_LABEL } from '../shared/procurement.js';
-import { bookmarkletCode, pullFromSecop } from '../lib/secopbridge.js';
+import { bookmarkletCode, pullFromSecop, connectSecop } from '../lib/secopbridge.js';
 
 const CASE_STATUS = {
   awaiting_documents: ['Esperando documentos', 'warn'], queued: ['En cola', 'acc'], reading: ['Leyendo documentos', 'acc'], comparing: ['Comparando con tu perfil', 'acc'],
@@ -158,11 +158,12 @@ function paintJourney() {
   const el = $('#sh-journey', dlg); if (!el || !ctx) return;
   const c = ctx.caseRow; const rep = ctx.report && ctx.report.engine !== 'decision' ? ctx.report : (ctx.report?.engine === 'decision' ? ctx.report : null);
   const j = journey(c ? { ...c, score: c.estimate?.score ?? null, verdict: rep?.verdict || null, viable: !!rep?.viable, docs: (ctx.docs || []).filter((d) => d.kind === 'expediente').length, pendingReqs: (rep?.requirements || []).filter((r) => r.status === 'unknown').length } : null, ctx.proc);
-  const TARGET = { 'Abrir caso': '#sh-opencase', 'Cargar documentos': '[data-drop="expediente"]', 'Revisar y aprobar': '#sh-offer', 'Abrir kit de presentación': '#sh-offer', 'Preparar borradores': '#sh-offer', 'Completar soportes': '.verdict', 'Ver brechas': '.verdict', 'Solicitar nuevo análisis': '#sh-analyze', 'Reanudar': '[data-decide="continue"]', 'Ver en SECOP II': '#sh-link', 'Ver resultado': '#sh-result' };
+  const TARGET = { 'Abrir caso': '#sh-opencase', 'Traer documentos': '#sh-pull', 'Revisar y aprobar': '#sh-offer', 'Abrir kit de presentación': '#sh-offer', 'Preparar borradores': '#sh-offer', 'Completar soportes': '.verdict', 'Ver brechas': '.verdict', 'Solicitar nuevo análisis': '#sh-analyze', 'Reanudar': '[data-decide="continue"]', 'Ver en SECOP II': '#sh-link', 'Ver resultado': '#sh-result' };
   el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">¿En qué va este proceso?</div><span class="spacer"></span><span class="small muted">${j.state === 'closed' && ctx.proc && !ctx.proc.canBid ? esc(ctx.proc.short) + ' en SECOP II' : j.state === 'done' && ctx.proc?.key === 'won' ? 'Ganado' : `Etapa ${j.stage + 1} de 7`}</span></div>
     ${journeyHTML(j)}
     <div class="next-step"><span class="who ${j.actor === 'Radar' ? 'radar' : ''}">${j.actor === 'Radar' ? 'Radar trabaja' : j.actor === 'tú' ? 'Te toca' : j.state === 'done' ? 'Ganado' : 'Cerrado'}</span><span><b>Siguiente paso:</b> ${esc(j.next)}</span><span class="spacer"></span>${j.cta && TARGET[j.cta] ? `<button class="btn sm pri" type="button" id="sh-cta">${esc(j.cta)}</button>` : ''}</div>`;
   $('#sh-cta', el)?.addEventListener('click', () => {
+    if (j.cta === 'Traer documentos' && $('#sh-pull', dlg)) { startPull(); return; }
     const t = $(TARGET[j.cta], dlg);
     if (!t) return;
     t.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -421,8 +422,8 @@ function paintCase() {
       <div class="stack" style="margin-top:10px">
         ${(pullable || !off.length) && !closed ? `<div class="pull-box stack">
           <div class="row"><button class="btn pri" id="sh-pull" type="button">${icon('upload')} Traer documentos de SECOP</button><span class="small muted">Radar trae los documentos para ofertar (pliego, estudios previos, anexos, formatos y adendas), los carga y los analiza solo.</span></div>
-          <details class="more small"><summary>Primera vez: instala el marcador «Radar · enviar documentos» (10 segundos)</summary>
-            <ol style="margin:6px 0 0;padding-left:18px"><li>Muestra la barra de marcadores (Ctrl+Shift+B o Cmd+Shift+B).</li><li>Arrastra este botón a la barra: <a class="btn sm" id="sh-bm" href="${esc(bookmarkletCode())}">Radar · enviar documentos</a></li><li>Pulsa «Traer documentos de SECOP». En la ventana de SECOP que se abre, pulsa el marcador.</li></ol>
+          <details class="more small"><summary>Primera vez: instala el marcador «Enviar a Radar» (10 segundos)</summary>
+            <ol style="margin:6px 0 0;padding-left:18px"><li>Muestra la barra de marcadores (Ctrl+Shift+B o Cmd+Shift+B).</li><li>Arrastra este botón a la barra: <a class="btn sm" id="sh-bm" href="${esc(bookmarkletCode())}">Enviar a Radar</a></li><li>Pulsa «Traer documentos de SECOP». En la ventana de SECOP que se abre, pulsa el marcador.</li></ol>
             <p class="muted" style="margin:6px 0 0">El marcador usa tu propio navegador (donde SECOP sí permite descargar), solo descarga los archivos públicos que Radar le pide y no usa tus credenciales.</p></details>
           <div class="small" id="sh-pull-st" role="status"></div></div>` : ''}
         <div class="note small"><b>¿Por qué se necesita tu navegador?</b> SECOP II bloquea las descargas que vienen de servidores (verificación anti-robots); desde tu navegador sí funcionan. Por eso Radar los trae a través de tu navegador con el marcador, o puedes descargarlos con un clic y arrastrarlos abajo. Luego Radar resume cada archivo, te dice qué pide y dónde, y lo cruza con tu perfil.</div>
@@ -575,12 +576,15 @@ async function uploadFiles(files, kind, reqKey, queueEl) {
   paintCase(); paintSteps(); loadCases();
 }
 
+/** Recibe documentos cuando el usuario pulsó «Enviar a Radar» en SECOP II (SECOP abrió a Radar). */
+export function receiveFromSecop(win) { startPull(win); }
+
 /** Trae los documentos del expediente a través del navegador del usuario (marcador en SECOP II). */
-function startPull() {
+function startPull(secopWin = null) {
   const c = ctx?.caseRow; if (!c) return;
   const st = $('#sh-pull-st', dlg);
   const url = ctx.link?.url || c.initial_review?.link?.url;
-  if (!url) { toast('No hay enlace público del expediente para abrir.', 'err'); return; }
+  if (!url && !secopWin) { toast('No hay enlace público del expediente para abrir.', 'err'); return; }
   let total = 0;
   // Elige qué traer: la lista de la página de SECOP (siempre al día) o, si no llega, el catálogo de Datos Abiertos.
   const choose = (pageDocs) => {
@@ -596,19 +600,21 @@ function startPull() {
   };
   const files = []; const failed = [];
   const say = (h) => { const e = $('#sh-pull-st', dlg); if (e) e.innerHTML = h; };
-  const bridge = pullFromSecop(url, choose, {
+  const handlers = {
     onReady: (n) => say(n ? `<b>SECOP conectado.</b> Trayendo ${n} documento${n === 1 ? '' : 's'}…` : 'SECOP conectado: no hay documentos nuevos por traer.'),
     onFile: (f) => { if (f.ok) files.push(f.file); else failed.push(f.name); say(`Recibidos ${files.length} de ${total}${failed.length ? ` · ${failed.length} con error` : ''}…`); },
     onDone: async () => {
-      try { bridge.window?.close(); } catch { /* la ventana pudo cerrarse */ }
+      if (!secopWin) { try { bridge.window?.close(); } catch { /* la ventana pudo cerrarse */ } }
       say(total ? `Recibidos ${files.length} de ${total}. Cargando al caso y analizando…` : 'Ya tienes cargados los documentos del expediente.');
       if (failed.length) toast(`SECOP no entregó: ${failed.join(', ')}. Si pidió verificar que eres humano, hazlo y vuelve a intentar.`, 'err');
       if (files.length) { const drop = $('[data-drop="expediente"]', dlg); await uploadFiles(files, 'expediente', null, $('[data-queue]', drop) || document.createElement('div')); }
     },
     onTimeout: () => say('No llegó respuesta del marcador. Pulsa de nuevo «Traer documentos de SECOP».'),
-  });
+  };
+  const bridge = secopWin ? connectSecop(secopWin, choose, handlers, { hello: true }) : pullFromSecop(url, choose, handlers);
+  if (secopWin) { const det = $('#sh-pull', dlg)?.closest('details'); if (det) det.open = true; say('<b>Conectando con SECOP II…</b>'); return; }
   if (!bridge.window) { bridge.cancel(); say('Tu navegador bloqueó la ventana de SECOP: permite ventanas emergentes de este sitio y vuelve a intentarlo.'); return; }
-  if (st) st.innerHTML = `<b>Se abrió el expediente en SECOP II.</b> Allí pulsa el marcador «Radar · enviar documentos». Si SECOP te pide verificar que eres humano, hazlo y vuelve a pulsar el marcador.`;
+  if (st) st.innerHTML = `<b>Se abrió el expediente en SECOP II.</b> Allí pulsa el marcador «Enviar a Radar». Si SECOP te pide verificar que eres humano, hazlo y vuelve a pulsar el marcador.`;
 }
 
 async function pickSupport(reqKey, name) {

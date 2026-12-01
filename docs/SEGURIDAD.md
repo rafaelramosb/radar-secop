@@ -36,3 +36,11 @@
 - La clave `ANTHROPIC_API_KEY` ya está configurada como secreto de funciones; rótala desde la consola de Anthropic si se expone.
 - Si se publica en un dominio propio, agregarlo a `ALLOWED_ORIGINS` y a la URL del sitio en Auth.
 - Revisar periódicamente los asesores de seguridad de Supabase (hoy solo señalan las dos RPC SECURITY DEFINER, intencionales).
+
+## Puente con SECOP II («Enviar a Radar»)
+
+- SECOP II bloquea con una verificación anti-robots las descargas que vienen de servidores (HTTP 403 desde Supabase). Radar no la evade: no usa navegadores ocultos, no resuelve captchas y no guarda credenciales de SECOP II.
+- El marcador «Enviar a Radar» corre en el navegador del usuario, solo cuando él lo pulsa, en la página pública del proceso. Lista los documentos de esa página y descarga únicamente rutas `/Public/Tendering/OpportunityDetail/DownloadFile` y `/Public/Archive/RetrieveFile/Index` del mismo origen.
+- La comunicación es por `postMessage` con origen exacto en ambos sentidos: el marcador solo responde al origen de Radar que lo generó; Radar solo acepta mensajes de `https://community.secop.gov.co` y de la ventana con la que abrió la conversación.
+- Radar valida tipo y tamaño de cada archivo como en una carga manual, fija el tipo por extensión y lo guarda en la carpeta privada del usuario.
+- Se retiró el encabezado `Cross-Origin-Opener-Policy` porque cortaba la referencia entre la pestaña de SECOP II y la de Radar. La CSP de Radar (`script-src 'self'`, `frame-ancestors 'none'`) se mantiene.
