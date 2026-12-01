@@ -10,7 +10,7 @@ import { officialDocuments, openForOffer, parseCO, resolveProcessLink, snapshot 
 import { missingProfileData, normalize, profileAffinity, profileTerms } from '../_shared/affinity.js';
 import { estimateViability, levelOf, modalityClass } from '../_shared/estimate.js';
 import { fromMirror, MIRROR_COLS } from '../_shared/mirror.js';
-import { buildAward, CONTRACTS_DATASET, procStatus } from '../_shared/procurement.js';
+import { buildAward, CONTRACTS_DATASET, OFFERS_DATASET, ownNits, procStatus } from '../_shared/procurement.js';
 import { DATASET, quote, soql } from '../_shared/secop.js';
 
 type Row = Record<string, any>;
@@ -154,18 +154,23 @@ async function refreshProcStatuses(uid: string | null, budgetMs: number) {
   for (let i = 0; i < cases.length; i += 25) {
     if (Date.now() - started > budgetMs) break;
     const batch = cases.slice(i, i + 25);
-    let rows: Row[] = []; let contracts: Row[] = [];
+    let rows: Row[] = []; let contracts: Row[] = []; let offers: Row[] = [];
+    for (const uid2 of new Set(batch.map((c: Row) => c.user_id))) if (!profiles.has(uid2)) profiles.set(uid2, (await db.from('profiles').select('name,tax_id,related_companies').eq('user_id', uid2).maybeSingle()).data || {});
+    const nits = [...new Set(batch.flatMap((c: Row) => ownNits(profiles.get(c.user_id) || {})))];
     try {
       rows = await soql(DATASET, { $where: `id_del_proceso in (${batch.map((c: Row) => quote(c.process_id)).join(',')})`, $limit: '200', $order: 'fecha_de_ultima_publicaci DESC' });
       const ports = [...new Set(rows.map((r) => r.id_del_portafolio).filter((x) => /^CO1\.BDOS\.\d+$/.test(x || '')))];
+      if (ports.length && nits.length) offers = await soql(OFFERS_DATASET, { $select: 'id_del_proceso_de_compra,fecha_de_registro,valor_de_la_oferta,nit_del_proveedor,nombre_proveedor', $where: `id_del_proceso_de_compra in (${ports.map(quote).join(',')}) AND nit_del_proveedor in (${nits.map(quote).join(',')})`, $limit: '1000' });
       if (ports.length) contracts = await soql(CONTRACTS_DATASET, { $select: 'id_contrato,proveedor_adjudicado,documento_proveedor,valor_del_contrato,estado_contrato,fecha_de_firma,fecha_de_inicio_del_contrato,fecha_de_fin_del_contrato,nit_entidad,proceso_de_compra', $where: `proceso_de_compra in (${ports.map(quote).join(',')})`, $limit: '500' });
     } catch (e) { console.error('estado oficial', e); break; }
     for (const c of batch) {
       const row = rows.find((r) => r.id_del_proceso === c.process_id);
       if (!row) continue;
-      if (!profiles.has(c.user_id)) profiles.set(c.user_id, (await db.from('profiles').select('name,tax_id,related_companies').eq('user_id', c.user_id).maybeSingle()).data || {});
       const mine = contracts.filter((k) => k.proceso_de_compra === row.id_del_portafolio).map((k) => ({ id: k.id_contrato, provider: k.proveedor_adjudicado, doc: k.documento_proveedor, value: Number(k.valor_del_contrato) || 0, state: k.estado_contrato, signed: k.fecha_de_firma, start: k.fecha_de_inicio_del_contrato, end: k.fecha_de_fin_del_contrato }));
-      const award = buildAward(row, mine);
+      const myNits = ownNits(profiles.get(c.user_id) || {});
+      const myOffers = offers.filter((o) => o.id_del_proceso_de_compra === row.id_del_portafolio && myNits.includes(String(o.nit_del_proveedor || '').replace(/\D/g, '')))
+        .map((o) => ({ portfolio: o.id_del_proceso_de_compra, date: o.fecha_de_registro || null, value: Number(o.valor_de_la_oferta) || 0, nit: String(o.nit_del_proveedor || ''), name: o.nombre_proveedor || '' }));
+      const award = buildAward(row, mine, null, myOffers);
       const ps = procStatus(row, award, profiles.get(c.user_id)!);
       const patch: Row = { snapshot: { ...(c.snapshot || {}), ...snapshot(row) }, award, proc_status: ps.key };
       // Sin documentos ni oferta, un caso cuyo proceso ya no recibe ofertas sale de la bandeja activa.
@@ -179,7 +184,7 @@ async function refreshProcStatuses(uid: string | null, budgetMs: number) {
       await db.from('cases').update(patch).eq('id', c.id);
       checked++;
       const changed = c.proc_status !== ps.key;
-      if (changed && (ps.key === 'won' || (['awarded', 'selected', 'cancelled'].includes(ps.key) && ['submitted', 'approved', 'pending_approval'].includes(c.offer_status)))) {
+      if (changed && (ps.key === 'won' || (['awarded', 'selected', 'cancelled', 'lost'].includes(ps.key) && (['submitted', 'approved', 'pending_approval'].includes(c.offer_status) || c.proc_status === 'offered')))) {
         await db.from('notifications').upsert({
           user_id: c.user_id, kind: 'analysis', process_id: c.process_id,
           title: (ps.key === 'won' ? `Ganado: ${ps.winner}` : ps.label).slice(0, 300),

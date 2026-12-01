@@ -1,7 +1,7 @@
 // Mi seguimiento: procesos guardados con estado y nota personal.
 import { state, updateSaved, onChange } from '../lib/store.js';
 import { $, $$, esc, toast, toastError, download, toCSV, money, fmtDateTime } from '../lib/ui.js';
-import { processCard, wireCards, STATUS_LABEL } from './cards.js';
+import { processCard, wireCards, STATUS_LABEL, enrichCards } from './cards.js';
 
 export async function render(view) {
   let filter = 'all';
@@ -28,6 +28,7 @@ export async function render(view) {
       </div></div>`).join('');
     for (const sel of $$('[data-status]', list)) sel.onchange = async () => { try { await updateSaved(sel.dataset.status, { status: sel.value }); toast('Estado actualizado'); } catch (e) { toastError(e); } };
     for (const ta of $$('[data-note]', list)) ta.onchange = async () => { try { await updateSaved(ta.dataset.note, { note: ta.value.slice(0, 1000) }); toast('Nota guardada'); } catch (e) { toastError(e); } };
+    enrichCards(list, shown.map((x) => x.snapshot).filter(Boolean));
   }
   $('#t-csv').onclick = () => {
     const items = [...state.saved.values()];

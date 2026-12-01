@@ -98,3 +98,19 @@ test('términos distintivos del objeto para buscar antecedentes', () => {
   assert.deepEqual(keyTerms(SED, cala), ['ibm', 'spss']);
   assert.ok(keyTerms({ nombre_del_procedimiento: 'Renovación del licenciamiento de Microsoft Office 365', entidad: 'ALCALDIA DE CALI' }).includes('microsoft'));
 });
+
+test('ofertas de tu empresa: en evaluación, no ganada y ganada', () => {
+  const prof = { name: 'CALA Analytics', related_companies: 'INFORMESE SAS · 800177588' };
+  const offer = [{ portfolio: 'CO1.BDOS.1', date: '2026-07-24T10:00:00', value: 13292834, nit: '800177588', name: 'INFORMESE SAS' }];
+  const base = { modalidad_de_contratacion: 'Mínima cuantía', estado_del_procedimiento: 'Evaluación', fase: 'Presentación de oferta' };
+  const ev = procStatus(base, buildAward(base, [], null, offer), prof);
+  assert.equal(ev.key, 'offered');
+  assert.match(ev.detail, /presentó oferta/);
+  assert.equal(journey({ status: 'awaiting_documents', offer_status: 'none' }, ev).state, 'waiting');
+  assert.equal(caseState({ status: 'awaiting_documents', offer_status: 'none', proc: ev }).key, 'submitted');
+  const lost = procStatus({ ...base, estado_del_procedimiento: 'Seleccionado' }, buildAward(base, [{ provider: 'OTRA SAS', doc: '900111222', value: 12000000 }], null, offer), prof);
+  assert.equal(lost.key, 'lost');
+  assert.match(lost.label, /OTRA SAS/);
+  const won = procStatus({ ...base, estado_del_procedimiento: 'Seleccionado' }, buildAward(base, [{ provider: 'INFORMESE SAS', doc: '800177588', value: 13292834 }], null, offer), prof);
+  assert.equal(won.key, 'won');
+});

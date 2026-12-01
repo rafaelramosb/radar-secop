@@ -69,7 +69,7 @@ export async function openProcess(id, rowHint) {
   ctx.proc = procStatus(ctx.row, ctx.award, state.profile);
   paint();
   // Resultado oficial (adjudicación y contratos firmados) desde Datos Abiertos.
-  awardInfo(ctx.row).then((a) => { if (!ctx || ctx.id !== id) return; ctx.award = a; ctx.proc = procStatus(ctx.row, a, state.profile); paintResult(); paintJourney(); paintEstimate(); paintCase(); }).catch(() => {});
+  awardInfo(ctx.row, state.profile).then((a) => { if (!ctx || ctx.id !== id) return; ctx.award = a; ctx.proc = procStatus(ctx.row, a, state.profile); paintResult(); paintJourney(); paintEstimate(); paintCase(); }).catch(() => {});
   resolveProcessLink(ctx.row).then((l) => { if (ctx && ctx.id === id) { ctx.link = l; paintLink(); } }).catch(() => { if (ctx) { ctx.link = { error: 'No se pudo recuperar el enlace en este momento.' }; paintLink(); } });
   maybeAutoOpenCase();
 }
@@ -184,6 +184,7 @@ function paintResult() {
   el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">Resultado y competencia</div><span class="tag ${esc(p.tone)}">${esc(p.label)}</span><span class="spacer"></span><span class="small muted">${a ? 'Consultado ' + esc(ago(a.checkedAt)) + ' · SECOP II Datos Abiertos' : 'Consultando contratos firmados…'}</span></div>
     ${p.key === 'won' ? `<div class="note ok"><b>SECOP II registra a ${esc(p.winner)} como contratista.</b> Es tu empresa o una de tu grupo (Mi perfil → empresas del grupo). Haz seguimiento a la ejecución y prepárate para la renovación.</div>` : ''}
     ${p.detail && p.key !== 'won' ? `<p class="small" style="margin:0">${esc(p.detail)}</p>` : ''}
+    ${a?.ownOffer && !['offered', 'lost'].includes(p.key) ? `<p class="small" style="margin:0"><b>Oferta de tu empresa:</b> ${esc(a.ownOffer.name || '')} · ${esc(fmtDate(a.ownOffer.date))}${a.ownOffer.value ? ' · ' + esc(money(a.ownOffer.value)) : ''}</p>` : ''}
     ${winners.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>Contratista</th><th>Valor</th><th>Estado</th><th>Fechas</th></tr></thead><tbody>
       ${winners.map((w) => `<tr><td><b>${esc(w.name)}</b>${w.doc ? `<div class="small muted mono">NIT ${esc(w.doc)}</div>` : ''}</td><td class="num">${esc(money(w.value))}${pct(w.value)}</td><td>${esc(w.state || '—')}${w.contract ? `<div class="small muted mono">${esc(w.contract)}</div>` : ''}</td><td class="small">${w.signed ? 'Firma ' + esc(fmtDate(w.signed)) : ''}${w.start ? `<br>${esc(fmtDate(w.start))} → ${esc(fmtDate(w.end))}` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : a?.error ? `<div class="note warn small">No se pudo consultar el registro de contratos (${esc(a.error)}). Revisa el expediente en SECOP II.</div>` : ''}
@@ -266,6 +267,7 @@ function paintOffer() {
   const el = $('#sh-offer', dlg); if (!el || !ctx) return;
   const c = ctx.caseRow; const rep = ctx.report;
   if (!c || c.status === 'discarded' || !rep || rep.engine === 'decision') { el.innerHTML = ''; return; }
+  if (isProcClosed() && (c.offer_status || 'none') === 'none') { el.innerHTML = ''; return; }
   const st = c.offer_status || 'none';
   const pend = (rep.requirements || []).filter((r) => r.status === 'unknown').length;
   const docsBtn = `<button class="btn" type="button" id="of-docx">${icon('doc')} Descargar paquete de oferta (Word)</button>`;
@@ -395,6 +397,7 @@ function paintCase() {
   }
   const [stLabel, stCls] = CASE_STATUS[c.status] || [c.status, ''];
   const refOnly = !!ctx.proc && !ctx.proc.canBid && c.offer_status === 'none';
+  const procClosed = isProcClosed();
   const cs = caseState({ ...c, proc: ctx.proc, score: c.estimate?.score ?? null, verdict: ctx.report?.verdict || null, viable: !!ctx.report?.viable, identified: ctx.report?.identified_score ?? null });
   const ir = c.initial_review || {};
   // Documentos oficiales sin duplicados (SECOP repite archivos entre el proceso y el contrato), con su función.
@@ -412,7 +415,7 @@ function paintCase() {
   const working = ACTIVE.includes(c.status);
   const rep = ctx.report;
   el.innerHTML = `
-    <div class="row"><div class="sec-title" style="margin:0">Análisis documental</div><span class="tag ${cs.cls}">${esc(cs.label)}</span>${cs.key !== 'working' && stLabel !== cs.label ? `<span class="tag ${stCls}">${esc(stLabel)}</span>` : ''}${c.auto ? '<span class="tag">Abierto automáticamente</span>' : ''}<span class="spacer"></span><span class="small muted">Actividad ${esc(ago(c.last_activity_at))}</span></div>
+    <div class="row"><div class="sec-title" style="margin:0">Análisis documental</div><span class="tag ${cs.cls}">${esc(cs.label)}</span>${cs.key !== 'working' && stLabel !== cs.label && !procClosed ? `<span class="tag ${stCls}">${esc(stLabel)}</span>` : ''}${c.auto ? '<span class="tag">Abierto automáticamente</span>' : ''}<span class="spacer"></span><span class="small muted">Actividad ${esc(ago(c.last_activity_at))}</span></div>
     ${c.stage_note ? `<p class="small muted">${esc(c.stage_note)}</p>` : ''}
     ${working ? '<div class="progress"><span style="width:60%"></span></div><p class="small muted">Puedes cerrar la ficha; el resultado llegará a tu bandeja de alertas.</p>' : ''}
     ${refOnly ? `<div class="note small"><b>Caso de referencia.</b> ${esc(ctx.proc.label)}: no hay oferta que preparar. Carga los documentos que quieras estudiar (propuesta del contratista, estudio de mercado, estudios previos) y Radar te dice qué contiene cada uno y cuánto se parece a lo que ofreces.</div>` : ''}
@@ -421,7 +424,7 @@ function paintCase() {
     <details class="more" ${exp.length ? '' : 'open'}><summary>1 · Documentos del expediente en SECOP II (${off.length})${keyDocs.length ? ` · ${keyDocs.filter((x) => x.loaded).length}/${keyDocs.length} clave cargados` : ''}</summary>
       <div class="stack" style="margin-top:10px">
         ${(pullable || !off.length) && !closed ? `<div class="pull-box stack">
-          <div class="row"><button class="btn pri" id="sh-pull" type="button">${icon('upload')} Traer documentos de SECOP</button><span class="small muted">Radar trae los documentos para ofertar (pliego, estudios previos, anexos, formatos y adendas), los carga y los analiza solo.</span></div>
+          <div class="row"><button class="btn ${refOnly ? '' : 'pri'}" id="sh-pull" type="button">${icon('upload')} Traer documentos de SECOP</button><span class="small muted">Radar trae los documentos para ofertar (pliego, estudios previos, anexos, formatos y adendas), los carga y los analiza solo.</span></div>
           <details class="more small"><summary>Primera vez: instala el marcador «Enviar a Radar» (10 segundos)</summary>
             <ol style="margin:6px 0 0;padding-left:18px"><li>Muestra la barra de marcadores (Ctrl+Shift+B o Cmd+Shift+B).</li><li>Arrastra este botón a la barra: <a class="btn sm" id="sh-bm" href="${esc(bookmarkletCode())}">Enviar a Radar</a></li><li>Pulsa «Traer documentos de SECOP». En la ventana de SECOP que se abre, pulsa el marcador.</li></ol>
             <p class="muted" style="margin:6px 0 0">El marcador usa tu propio navegador (donde SECOP sí permite descargar), solo descarga los archivos públicos que Radar le pide y no usa tus credenciales.</p></details>
@@ -437,7 +440,7 @@ function paintCase() {
     <div class="stack">
       <div class="sec-title" style="margin:0">2 · Documentos cargados al caso</div>
       ${exp.length ? `<p class="small muted">Cada documento trae un resumen práctico, sus datos clave con la ubicación en el archivo y cuánto se ajusta a tu perfil y productos.</p><div class="stack">${exp.map((x) => docCard(x, closed, working)).join('')}</div>` : ''}
-      ${closed ? '' : uploader('expediente')}
+      ${closed ? '' : refOnly ? `<details class="more"${exp.length ? ' open' : ''}><summary>Estudiar documentos de este proceso (opcional)</summary><div style="margin-top:8px">${uploader('expediente')}</div></details>` : uploader('expediente')}
     </div>
 
     ${closed || refOnly ? '' : `<div class="stack"><div class="sec-title" style="margin:0">3 · Confirmaciones en SECOP II</div>
@@ -451,7 +454,7 @@ function paintCase() {
     ${sup.length ? `<div class="stack"><div class="sec-title" style="margin:0">Soportes de la empresa (${sup.length})</div>${sup.map((x) => docCard(x, closed, working)).join('')}</div>` : ''}
 
     <div class="stack"><div class="sec-title" style="margin:0">Decisión de la empresa</div>
-      ${closed ? '<div class="note bad">El caso está cerrado como no viable por decisión empresarial. Se conserva el dictamen.</div>' : c.offer_status === 'submitted' ? '<div class="note ok">La oferta ya fue presentada: el caso queda en seguimiento.</div>' : `<div class="row"><button class="btn" data-decide="continue" type="button">Continuar / actualizar</button><button class="btn" data-decide="pause" type="button" ${c.status === 'paused' ? 'disabled' : ''}>Pausar</button><button class="btn danger" data-decide="discard" type="button">Marcar no viable</button></div>`}
+      ${closed ? '<div class="note bad">El caso está cerrado como no viable por decisión empresarial. Se conserva el dictamen.</div>' : procClosed ? `<div class="note ${ctx.proc.key === 'won' ? 'ok' : ctx.proc.key === 'offered' ? '' : 'warn'}"><b>Cerrado en SECOP II: ${esc(ctx.proc.label)}.</b> ${esc(ctx.proc.detail || '')} No requiere decisiones de la empresa en Radar.</div>` : c.offer_status === 'submitted' ? '<div class="note ok">La oferta ya fue presentada: el caso queda en seguimiento.</div>' : `<div class="row"><button class="btn" data-decide="continue" type="button">Continuar / actualizar</button><button class="btn" data-decide="pause" type="button" ${c.status === 'paused' ? 'disabled' : ''}>Pausar</button><button class="btn danger" data-decide="discard" type="button">Marcar no viable</button></div>`}
       ${ctx.decisions.length ? `<ul class="small" style="margin:0;padding-left:18px">${ctx.decisions.map((d) => `<li><b>${esc({ continue: 'Continuar', pause: 'Pausa', discard: 'No viable', prepare_offer: 'Borradores preparados', approve_offer: 'Oferta aprobada', submit_offer: 'Oferta presentada', withdraw_offer: 'Oferta retirada' }[d.action] || d.action)}</b> · ${esc(fmtDateTime(d.created_at))}: ${esc(d.reason)}</li>`).join('')}</ul>` : ''}
     </div>`;
 
@@ -676,8 +679,23 @@ async function downloadWord() {
   download(`informe-radar-${(ctx.row.referencia_del_proceso || ctx.id).replace(/[^\w-]+/g, '_').slice(0, 60)}.docx`, blob);
 }
 
+/** El proceso ya no admite acciones de oferta en SECOP II (adjudicado, ganado, ofertado, cancelado, directa…). */
+function isProcClosed() {
+  const p = ctx?.proc;
+  return !!p && !p.canBid && !['rfi'].includes(p.key) && ctx.caseRow?.offer_status !== 'approved' && ctx.caseRow?.offer_status !== 'pending_approval';
+}
+
 function paintSteps() {
   const el = $('#sh-steps', dlg); if (!el || !ctx) return;
+  if (isProcClosed()) {
+    const p = ctx.proc;
+    const names = ['Afinidad', 'Lectura documental', 'Dictamen', 'Preparación', 'Validación de la empresa', 'Presentación en SECOP', 'Seguimiento'];
+    const all = p.key === 'won' || p.key === 'offered' || p.key === 'lost';
+    el.innerHTML = `<div class="row"><div class="sec-title" style="margin:0">De la oportunidad a la presentación</div><span class="spacer"></span><span class="tag ${esc(p.tone)}">${esc(p.short)}</span></div>
+      <div class="milestones">${names.map((n, i) => `<div class="${all ? 'done' : ''}"><i></i>${i + 1}. ${n}</div>`).join('')}</div>
+      <p class="small muted" style="margin:0">${p.key === 'won' ? 'Proceso ganado: el seguimiento continúa en la ejecución del contrato en SECOP II.' : p.key === 'offered' ? 'Tu oferta ya está en SECOP II: Radar sigue el resultado y te avisa.' : 'Proceso cerrado en SECOP II: no hay pasos pendientes.'}</p>`;
+    return;
+  }
   const aff = profileAffinity(ctx.row, state.profile);
   const rep = ctx.report; const att = ctx.caseRow?.attestations || {}; const saved = state.saved.get(ctx.id);
   const done = [aff.eligible, !!rep && (rep.sources || []).some((s) => s.status === 'read'), !!rep && rep.engine !== 'decision', !!rep?.viable && (rep.preparation || []).length > 0, att.company === true, saved?.status === 'presentada', att.receipt === true];

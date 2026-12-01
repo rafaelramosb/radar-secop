@@ -156,7 +156,7 @@ export function isOwnWinner(w, profile) {
  * @param {Record<string,any>} row fila del proceso
  * @param {Array<Record<string,any>>} contracts contratos del mismo portafolio
  */
-export function buildAward(row, contracts = [], error = null) {
+export function buildAward(row, contracts = [], error = null, ownOffers = []) {
   const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
   let winners = contracts.map((c) => ({ name: clean(c.provider), doc: digits(c.doc), value: num(c.value), state: clean(c.state), signed: c.signed || null, start: c.start || null, end: c.end || null, contract: c.id || null }));
   if (!winners.length && clean(row?.nombre_del_proveedor)) winners = [{ name: clean(row.nombre_del_proveedor), doc: digits(row.nit_del_proveedor_adjudicado), value: num(row.valor_total_adjudicacion), state: 'Adjudicado', signed: row.fecha_adjudicacion || null, start: null, end: null, contract: clean(row.id_contrato) || null }];
@@ -164,12 +164,14 @@ export function buildAward(row, contracts = [], error = null) {
     checkedAt: new Date().toISOString(), winners: winners.filter((w) => w.name).slice(0, 10),
     offers: num(row?.respuestas_al_procedimiento), invited: num(row?.proveedores_invitados), interested: num(row?.proveedores_que_manifestaron),
     justification: clean(row?.justificaci_n_modalidad_de), error: error ? String(error).slice(0, 200) : null,
+    ownOffer: ownOffers.length ? [...ownOffers].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0] : null,
   };
 }
 
 /**
  * Estado de la contratación en SECOP II (no el del caso en Radar).
- * key: open | pre | interest | closing | evaluation | selected | awarded | won | cancelled | suspended | draft | direct | rfi | amp
+ * key: open | pre | interest | closing | evaluation | offered | lost | selected | awarded | won | cancelled | suspended | draft | direct | rfi | amp
+ * offered/lost: tu empresa (o su grupo) presentó oferta según SECOP II · Ofertas por proceso.
  * canBid: si todavía se puede preparar y presentar una oferta.
  */
 export function procStatus(row, award, profile, now = Date.now()) {
@@ -185,11 +187,16 @@ export function procStatus(row, award, profile, now = Date.now()) {
   const base = { winner, winners: names, value, own: !!own, cls, flow: flowFor(row.modalidad_de_contratacion) };
   const mk = (key, label, short, tone, canBid, detail = '') => ({ ...base, key, label, short, tone, canBid, detail });
   const awarded = winners.length || /seleccionado|adjudicado|celebrado/.test(est) || ['si', 'sí'].includes(String(row.adjudicado || '').toLowerCase()) || normalize(row.estado_resumen) === 'adjudicado';
+  const offer = award?.ownOffer || null;
+  const offerTxt = offer ? `Tu empresa presentó oferta${offer.date ? ' el ' + new Date(offer.date).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}${offer.value ? ' por $' + Math.round(offer.value).toLocaleString('es-CO') : ''}${offer.name ? ` (${offer.name})` : ''}.` : '';
   if (awarded) {
     if (own) return mk('won', `Ganado por tu empresa · ${own.name}`, 'Ganado por tu empresa', 'ok', false, 'SECOP II registra a tu empresa (o una de tu grupo) como contratista.');
+    if (offer && winner) return mk('lost', `Ofertaste · adjudicado a ${winner}`, `No ganado · ${winner}`, 'bad', false, `${offerTxt} La entidad adjudicó a ${winner}. Revisa el informe de evaluación para la próxima.`);
+    if (offer) return mk('offered', 'Ofertaste · contratista en selección', 'Oferta presentada · en selección', 'acc', false, `${offerTxt} SECOP II marca el proceso como «Seleccionado»; el contrato aparecerá cuando se firme.`);
     if (winner) return mk('awarded', `Adjudicado a ${winner}${names.length > 1 ? ` y ${names.length - 1} más` : ''}`, `Adjudicado a ${winner}`, 'muted', false, 'Ya tiene contratista: no recibe ofertas.');
     return mk('selected', 'Contratista ya seleccionado', 'Contratista seleccionado', 'muted', false, 'SECOP II marca el proceso como «Seleccionado»: ya no recibe ofertas. El contrato aparece cuando la entidad lo firma.');
   }
+  if (offer && !/cancelado|desierto/.test(est)) return mk('offered', /evaluacion/.test(est) ? 'Ofertaste · en evaluación' : 'Ofertaste · esperando evaluación', 'Oferta presentada', 'acc', false, `${offerTxt} Sigue la evaluación y el plazo para subsanar en SECOP II.`);
   if (/cancelado|desierto|terminado/.test(est)) return mk('cancelled', est.includes('desierto') ? 'Declarado desierto' : 'Cancelado por la entidad', 'Cancelado', 'bad', false);
   if (/suspendido/.test(est)) return mk('suspended', 'Suspendido por la entidad', 'Suspendido', 'warn', false, 'Espera a que la entidad lo reanude y revisa el nuevo cronograma.');
   if (/evaluacion/.test(est)) return mk('evaluation', 'En evaluación · ya no recibe ofertas', 'En evaluación', 'muted', false, 'Cerró la recepción de ofertas. Si ofertaste, revisa el informe de evaluación y el plazo para subsanar.');
@@ -298,8 +305,9 @@ export async function processContracts(row) {
 }
 
 /** Adjudicación y contratos del proceso; nunca lanza (el error queda en el resultado). */
-export async function awardInfo(row) {
-  try { return buildAward(row, await processContracts(row)); } catch (e) { return buildAward(row, [], e?.message || 'Contratos no disponibles'); }
+export async function awardInfo(row, profile = null) {
+  const offers = profile ? ownOffersFor(row, profile).catch(() => []) : Promise.resolve([]);
+  try { return buildAward(row, await processContracts(row), null, await offers); } catch (e) { return buildAward(row, [], e?.message || 'Contratos no disponibles', await offers); }
 }
 
 /**
@@ -325,4 +333,93 @@ export async function marketHistory(row, { years = 3, limit = 50, profile = null
   }
   const top = [...by.values()].sort((a, b) => b.wins - a.wins || b.value - a.value).slice(0, 5).map((t) => ({ ...t, entities: [...t.entities].slice(0, 4) }));
   return { terms: used, contracts, top, sameEntity: contracts.filter((c) => sameNit(c.entityNit, row.nit_entidad)) };
+}
+
+// ---------- Resultado de varias filas a la vez (listas) y ofertas propias ----------
+export const OFFERS_DATASET = 'https://www.datos.gov.co/resource/wi7w-2nvm.json';
+const OFFER_COLS = 'id_del_proceso_de_compra,fecha_de_registro,valor_de_la_oferta,nit_del_proveedor,nombre_proveedor';
+
+/** NIT de la empresa y su grupo, con y sin dígito de verificación (como los publica SECOP). */
+export function ownNits(profile) {
+  const out = new Set();
+  for (const c of ownCompanies(profile)) {
+    if (c.nit.length < 6) continue;
+    out.add(c.nit);
+    if (c.nit.length === 10) out.add(c.nit.slice(0, 9));
+  }
+  return [...out];
+}
+
+const mapOffer = (o) => ({ portfolio: o.id_del_proceso_de_compra, date: o.fecha_de_registro || null, value: Number(o.valor_de_la_oferta) || 0, nit: digits(o.nit_del_proveedor), name: clean(o.nombre_proveedor) });
+const cache = new Map(); // portafolio → { at, contracts, offers, key }
+
+/**
+ * Agrega a cada fila su resultado oficial (contratos firmados y ofertas de tu empresa) en `row.__award`.
+ * Consulta por lotes de 40 portafolios; guarda en memoria 10 minutos.
+ */
+export async function attachAwards(rows, profile) {
+  const nits = ownNits(profile); const key = nits.join(',');
+  const fresh = (c) => c && Date.now() - c.at < 10 * 60_000 && c.key === key;
+  const ports = [...new Set(rows.map((r) => r?.id_del_portafolio).filter((p) => /^CO1\.BDOS\.\d+$/.test(p || '')))].filter((p) => !fresh(cache.get(p)));
+  for (let i = 0; i < ports.length; i += 40) {
+    const chunk = ports.slice(i, i + 40); const inList = chunk.map(quote).join(',');
+    const [cs, os] = await Promise.all([
+      soql(CONTRACTS_DATASET, { $select: CONTRACT_COLS, $where: `proceso_de_compra in (${inList})`, $limit: '1000' }, { timeout: 20000 }),
+      nits.length ? soql(OFFERS_DATASET, { $select: OFFER_COLS, $where: `id_del_proceso_de_compra in (${inList}) AND nit_del_proveedor in (${nits.map(quote).join(',')})`, $limit: '500' }, { timeout: 20000 }) : Promise.resolve([]),
+    ]);
+    for (const p of chunk) cache.set(p, { at: Date.now(), key, contracts: cs.filter((c) => c.proceso_de_compra === p).map(mapContract), offers: os.filter((o) => o.id_del_proceso_de_compra === p).map(mapOffer) });
+  }
+  for (const r of rows) {
+    const c = r && cache.get(r.id_del_portafolio);
+    if (c) r.__award = buildAward(r, c.contracts.filter((k) => !r.nit_entidad || !k.entityNit || sameNit(k.entityNit, r.nit_entidad)), null, c.offers);
+  }
+  return rows;
+}
+
+/** Ofertas propias de un portafolio (para la ficha). */
+export async function ownOffersFor(row, profile) {
+  const nits = ownNits(profile);
+  if (!nits.length || !/^CO1\.BDOS\.\d+$/.test(row?.id_del_portafolio || '')) return [];
+  const os = await soql(OFFERS_DATASET, { $select: OFFER_COLS, $where: `id_del_proceso_de_compra=${quote(row.id_del_portafolio)} AND nit_del_proveedor in (${nits.map(quote).join(',')})`, $limit: '20' }, { timeout: 15000 });
+  return os.map(mapOffer);
+}
+
+/**
+ * Historial de la empresa (y su grupo) en SECOP II: ofertas presentadas y contratos firmados.
+ * Devuelve ofertas con su resultado (ganada, adjudicada a otro, en curso) y contratos por renovar.
+ */
+export async function companyHistory(profile, { years = 3 } = {}) {
+  const nits = ownNits(profile);
+  if (!nits.length) return { nits, offers: [], contracts: [], renewals: [] };
+  const since = new Date(Date.now() - years * 365 * 864e5).toISOString().slice(0, 10);
+  const inN = nits.map(quote).join(',');
+  const [os, cs] = await Promise.all([
+    soql(OFFERS_DATASET, { $select: OFFER_COLS + ',entidad_compradora,descripcion_del_procedimiento,referencia_del_proceso,modalidad', $where: `nit_del_proveedor in (${inN}) AND fecha_de_registro > '${since}'`, $order: 'fecha_de_registro DESC', $limit: '1000' }, { timeout: 30000 }),
+    soql(CONTRACTS_DATASET, { $select: CONTRACT_COLS, $where: `documento_proveedor in (${inN}) AND fecha_de_firma > '${since}'`, $order: 'fecha_de_firma DESC', $limit: '1000' }, { timeout: 30000 }),
+  ]);
+  const contracts = cs.map(mapContract);
+  // Ofertas únicas por portafolio (SECOP repite filas por lote o modificación).
+  const byPort = new Map();
+  for (const o of os) if (!byPort.has(o.id_del_proceso_de_compra)) byPort.set(o.id_del_proceso_de_compra, o);
+  const offers = [...byPort.values()].map((o) => ({ ...mapOffer(o), entity: o.entidad_compradora, object: String(o.descripcion_del_procedimiento || '').slice(0, 300), reference: String(o.referencia_del_proceso || '').replace(/\s*\(.*\)\s*$/, '').slice(0, 120), modality: o.modalidad }));
+  // Resultado: contratos del portafolio (propios o de otros).
+  const ports = offers.map((o) => o.portfolio).filter((p) => /^CO1\.BDOS\.\d+$/.test(p || ''));
+  const all = [];
+  for (let i = 0; i < ports.length; i += 40) {
+    const chunk = ports.slice(i, i + 40);
+    all.push(...(await soql(CONTRACTS_DATASET, { $select: CONTRACT_COLS, $where: `proceso_de_compra in (${chunk.map(quote).join(',')})`, $limit: '1000' }, { timeout: 25000 })).map(mapContract));
+  }
+  const isOwnDoc = (d) => nits.some((n) => sameNit(n, d));
+  for (const o of offers) {
+    const ks = all.filter((k) => k.portfolio === o.portfolio);
+    const mine = ks.find((k) => isOwnDoc(k.doc));
+    o.result = mine ? 'won' : ks.length ? 'lost' : 'pending';
+    o.winner = mine ? mine.provider : ks[0]?.provider || '';
+    o.winValue = (mine || ks[0])?.value || 0;
+    o.url = (mine || ks[0])?.url || null;
+  }
+  const now = Date.now();
+  const renewals = contracts.filter((k) => { const end = k.end ? new Date(k.end).getTime() : NaN; return Number.isFinite(end) && end > now - 60 * 864e5 && end < now + 120 * 864e5; })
+    .sort((a, b) => new Date(a.end) - new Date(b.end));
+  return { nits, offers, contracts, renewals };
 }

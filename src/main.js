@@ -15,13 +15,14 @@ const ROUTES = {
   alertas: { title: 'Alertas', icon: 'bell', load: () => import('./views/alerts.js'), badge: 'unread' },
   'mi-perfil': { title: 'Mi perfil', icon: 'user', load: () => import('./views/profile.js') },
   analisis: { title: 'Análisis de viabilidad', icon: 'doc', load: () => import('./views/analysis.js'), badge: 'activeCases' },
+  historial: { title: 'Historial SECOP', icon: 'brief', load: () => import('./views/history.js') },
   cuenta: { title: 'Mi cuenta', icon: 'key', load: () => import('./views/account.js') },
   guia: { title: 'Guía SECOP', icon: 'book', load: () => import('./views/guide.js') },
   recibir: { title: 'Enviar a Radar', icon: 'upload', load: () => import('./views/receive.js') },
 };
 const NAV = [
   ['Oportunidades', ['inicio', 'explorar', 'para-mi-perfil', 'servicios']],
-  ['Mi trabajo', ['seguimiento', 'alertas', 'analisis']],
+  ['Mi trabajo', ['seguimiento', 'alertas', 'analisis', 'historial']],
   ['Configuración', ['mi-perfil', 'cuenta', 'guia']],
 ];
 const TABS = ['inicio', 'explorar', 'para-mi-perfil', 'alertas', 'analisis'];

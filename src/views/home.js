@@ -4,7 +4,7 @@ import { state, hasCatalog } from '../lib/store.js';
 import { $, esc, ago, fmtDateTime } from '../lib/ui.js';
 import { profileAffinity } from '../shared/affinity.js';
 import { parseCO } from '../shared/secop.js';
-import { processCard, wireCards } from './cards.js';
+import { processCard, wireCards, enrichCards } from './cards.js';
 import { loadOpenProcesses } from '../lib/mirror.js';
 import { caseState } from '../shared/casestate.js';
 import { journey } from '../shared/journey.js';
@@ -52,6 +52,7 @@ export async function render(view) {
   matches.sort((a, b) => (parseCO(b.row.fecha_de_publicacion_del) || 0) - (parseCO(a.row.fecha_de_publicacion_del) || 0));
   const top = matches.slice(0, 6); top.forEach((x) => rowsById.set(x.row.id_del_proceso, x.row));
   $('#h-matches').innerHTML = top.length ? top.map((x) => processCard(x.row, { affinity: x.aff })).join('') : `<div class="empty"><p>${hasCatalog() ? 'Hoy no hay procesos vigentes con correspondencia suficiente con tu catálogo. Revisa la redacción de tus productos o amplía los términos.' : 'Cuando registres tu catálogo, aquí verás los procesos que encajan.'}</p></div>`;
+  enrichCards($('#h-matches'), top.map((x) => x.row));
   $('#h-due').innerHTML = soon.length ? soon.slice(0, 6).map(({ s, d }) => `<a href="#/proceso/${encodeURIComponent(s.process_id)}" data-open="${esc(s.process_id)}" style="color:inherit;text-decoration:none" class="row"><span class="due ${d.getTime() - Date.now() < 3 * 864e5 ? 'now' : 'soon'}">${esc(d.toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: 'America/Bogota' }))}</span><span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(String(s.snapshot?.nombre_del_procedimiento || s.process_id).slice(0, 120))}</span></a>`).join('') : '<p class="muted">Nada cierra en los próximos 7 días.</p>';
   // Pendientes: primero lo que te toca hacer a ti, con el siguiente paso explícito.
   const ranked = (cases || []).map((c) => { const cc = { ...c, ...(state.cases.get(c.process_id) || {}), score: typeof c.score === 'number' ? c.score : (state.cases.get(c.process_id)?.score ?? null) }; return { c, cs: caseState(cc), j: journey(cc) }; })

@@ -325,3 +325,5 @@ table.t th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; 
 .card.st-won { border-left-color: var(--ok); }
 .card.st-awarded, .card.st-closedproc { border-left-color: var(--muted); opacity: .92; }
 .pull-box { border: 1px dashed var(--accent); border-radius: var(--r); padding: 12px; background: var(--accent-soft); }
+.kpis.k5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 760px) { .kpis.k5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

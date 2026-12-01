@@ -32,7 +32,7 @@ Deno.serve(handle(async (req) => {
   let link: Record<string, unknown> = {};
   const [, award] = await Promise.all([
     resolveProcessLink(row).then((l) => { link = l; }).catch(() => { link = { error: 'No se pudo recuperar el enlace en este momento.' }; }),
-    awardInfo(row),
+    awardInfo(row, profile || {}),
   ]);
   // Estado oficial: si ya no recibe ofertas (adjudicado, directa, cancelado), el caso queda como referencia.
   const ps = procStatus(row, award, profile || {});

@@ -42,6 +42,8 @@ function procOutcome(c, p) {
   const end = (next, cta = 'Ver en SECOP II', state = 'closed', stage = base) => ({ stage, done: state === 'done' ? 7 : stage, state, next, actor: '—', cta });
   switch (p.key) {
     case 'won': return end(`Tu empresa ganó este proceso (${p.winner}${money(p.value)}). Sigue la ejecución del contrato en SECOP II.`, 'Ver en SECOP II', 'done', 6);
+    case 'offered': return { stage: 6, done: 6, state: 'waiting', next: p.detail, actor: '—', cta: 'Ver en SECOP II' };
+    case 'lost': return end(p.detail, 'Ver resultado');
     case 'awarded': return end(sent ? `Adjudicado a ${p.winner}${money(p.value)}. Tu oferta no fue la elegida: revisa el informe de evaluación para la próxima.` : `Ya se adjudicó a ${p.winner}${money(p.value)}. No recibe ofertas: úsalo como referencia de precio y competencia.`, 'Ver resultado');
     case 'selected': return end('La entidad ya seleccionó al contratista. No recibe ofertas; el contrato aparecerá cuando se firme.', 'Ver resultado');
     case 'cancelled': return end(`${p.label}. No hay oferta que preparar.`);

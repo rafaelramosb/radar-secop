@@ -5,7 +5,7 @@ import { $, esc, toast, toastError, busy, download, toCSV, confirmDialog, fmtDat
 import { searchProcesses, MODALITIES, DEPARTMENTS, PAGE_SIZE } from '../shared/secop.js';
 import { profileAffinity, profileTerms, normalize } from '../shared/affinity.js';
 import { estimateViability } from '../shared/estimate.js';
-import { processCard, wireCards } from './cards.js';
+import { processCard, enrichCards, wireCards } from './cards.js';
 import { loadOpenProcesses } from '../lib/mirror.js';
 
 const COPY = {
@@ -172,6 +172,7 @@ export async function render(view, { mode }) {
       results.innerHTML = `<div class="empty"><h2>Sin procesos para estos filtros</h2><p>${rows.length && f.onlyAffinity ? 'Hay resultados, pero ninguno con correspondencia suficiente con tu catálogo. Desmarca el filtro o amplía el catálogo.' : 'Prueba con menos filtros, otros términos o la opción «Todos · incluye históricos».'}</p></div>`;
     } else {
       results.innerHTML = list.map(({ row, aff }) => processCard(row, { affinity: mode === 'profile' ? (aff?.eligible ? aff : { ...aff, reason: 'Revisión manual: coincide con tu búsqueda, sin correspondencia suficiente con el catálogo. ' + (aff?.reason || '') }) : (aff?.eligible ? aff : null), extraTags: aff?.eligible ? estTag(row) : '' })).join('');
+      enrichCards(results, list.map((x) => x.row));
     }
     pager();
   }
@@ -186,6 +187,7 @@ export async function render(view, { mode }) {
       extraTags: est && !state.cases.has(row.id_del_proceso) ? `<span class="tag ${est.cls}" title="${esc(est.recommendation)}">Viabilidad estimada ${est.score} %</span>` : '',
     })).join('') : `<div class="empty"><h2>Sin procesos para estos filtros</h2><p>${f.onlyAffinity && st.keyword ? 'Hay coincidencias por palabra clave, pero ninguna afín al catálogo. Desmarca el filtro para revisarlas.' : 'Prueba con menos filtros o amplía tu catálogo.'}</p></div>`);
     pager();
+    enrichCards(results, page.map((x) => x.row));
   }
   function pager() {
     const page = Math.floor(f.offset / PAGE_SIZE) + 1;

@@ -4,10 +4,13 @@ import { state, toggleSaved } from '../lib/store.js';
 import { parseCO } from '../shared/secop.js';
 import { caseState } from '../shared/casestate.js';
 import { journey, journeyHTML } from '../shared/journey.js';
-import { procStatus } from '../shared/procurement.js';
+import { procStatus, attachAwards } from '../shared/procurement.js';
+
+const cardOpts = new Map();
 
 export function processCard(row, { affinity = null, extraTags = '', reasonOverride = '' } = {}) {
   const id = row.id_del_proceso;
+  cardOpts.set(id, { affinity, extraTags, reasonOverride });
   const due = dueLabel(row.fecha_de_recepcion_de);
   const pub = parseCO(row.fecha_de_publicacion_del);
   const isNew = pub && Date.now() - pub.getTime() < 3 * 864e5;
@@ -16,8 +19,8 @@ export function processCard(row, { affinity = null, extraTags = '', reasonOverri
   const reason = reasonOverride || (affinity ? affinity.reason : '');
   const cc = state.cases.get(id);
   // Estado oficial: el de la fila (más fresca) salvo que el caso ya conozca la adjudicación por los contratos.
-  const psRow = procStatus(row, null, state.profile);
-  const ps = cc?.proc?.winners?.length ? cc.proc : psRow;
+  const psRow = procStatus(row, row.__award || null, state.profile);
+  const ps = !row.__award && cc?.proc?.winners?.length ? cc.proc : psRow;
   const jr = cc ? journey({ ...cc, proc: ps }) : (ps && !['open', 'pre', 'interest'].includes(ps.key) ? journey(null, ps) : null);
   const cs = cc ? caseState({ ...cc, proc: ps }) : null;
   return `<article class="card${cs ? ' st-' + cs.key + (cs.key === 'estimated' ? ' lv-' + cs.cls : '') : ''}" data-id="${esc(id)}">
@@ -82,4 +85,19 @@ export function wireCards(root, rowsById, { onToggle } = {}) {
       openProcess(open.dataset.open, rowsById.get(open.dataset.open));
     }
   });
+}
+
+/**
+ * Completa las tarjetas ya dibujadas con el resultado oficial (contratista, «Ganado por tu empresa»,
+ * ofertas de tu empresa) consultando por lotes los contratos y ofertas de SECOP II.
+ */
+export async function enrichCards(root, rows) {
+  const list = (rows || []).filter((r) => r && r.id_del_proceso && !r.__award);
+  if (!list.length || !root) return;
+  try { await attachAwards(list, state.profile); } catch { return; }
+  for (const r of list) {
+    if (!r.__award) continue;
+    // SECOP repite filas del mismo proceso (una por fase): se actualizan todas sus tarjetas.
+    for (const el of root.querySelectorAll(`article.card[data-id="${CSS.escape(r.id_del_proceso)}"]`)) el.outerHTML = processCard(r, cardOpts.get(r.id_del_proceso) || {});
+  }
 }

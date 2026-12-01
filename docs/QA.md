@@ -111,3 +111,11 @@ Resultado en producción (Vercel): 29/29 (F01–F14), 34/34 (piloto, etapas, ofe
 - Prueba real en el navegador del usuario (proceso A-SAMC-108-2026, Aeropuerto Matecaña): Radar abrió el expediente, el marcador listó 22 documentos de la página, Radar eligió los necesarios para ofertar y recibió 12 archivos; se cargaron y el análisis corrió solo.
 - Corregido en esa prueba: SECOP entrega `.doc` y `.xlsx` con tipo genérico y el almacenamiento los rechazaba (ahora el tipo se fija por extensión); prioridad pliego → estudios previos → anexo técnico → formatos; «EP» se reconoce como estudios previos; matriz de riesgos, SDP, cotizaciones y RUP de cotizantes quedan como referencia.
 - Prueba de extremo a extremo con un SECOP simulado (mismo HTML y rutas que el portal): desde la página del proceso, «Enviar a Radar» abre Radar, identifica el proceso por el noticeUID, abre el caso, recibe el archivo y lo carga (tipo `application/pdf`), sin errores de JavaScript.
+
+## v6 · 30 nov 2026 · Procesos cerrados, ofertas propias e historial
+
+- Procesos adjudicados, ganados, ofertados, cancelados o de contratación directa: la ficha muestra «Cerrado en SECOP II» con el contratista y ya no ofrece Continuar, Pausar ni Marcar no viable; el recorrido de 7 pasos queda cerrado o completo (ganado).
+- Las listas (Explorar, Para mi perfil, Inicio, Mi seguimiento) consultan por lotes los contratos firmados y las ofertas de tu empresa: «Ganado por tu empresa · INFORMESE SAS», «Adjudicado a X», «Ofertaste · en evaluación» u «Ofertaste · adjudicado a X».
+- Nueva sección **Historial SECOP**: ofertas de la empresa y su grupo (3 años) con resultado, contratos firmados y contratos por renovar. Para Cala/INFORMESE: 55 contratos, 5 por renovar en los próximos 4 meses.
+- El piloto incluye las ofertas propias al revisar cada 12 h el estado de los casos y avisa cuando una oferta se gana o se pierde.
+- Pruebas unitarias: 28/28.

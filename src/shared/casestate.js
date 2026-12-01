@@ -32,6 +32,8 @@ export function caseState(c) {
   // El estado oficial manda: un proceso adjudicado, cancelado o de contratación directa no admite oferta.
   const p = c.proc;
   if (p?.key === 'won') return pick('won', p.short, p.label);
+  if (p?.key === 'offered') return pick('submitted', p.short, p.detail);
+  if (p?.key === 'lost') return pick('awarded', p.short, p.detail);
   if (p && ['awarded', 'selected'].includes(p.key)) return pick('awarded', c.offer_status === 'submitted' ? `No ganado · ${p.winner || 'otro proveedor'}` : p.short, p.label);
   if (p && !p.canBid && c.offer_status !== 'submitted' && !['open', 'pre', 'interest'].includes(p.key)) return pick('closedproc', p.short, p.detail || p.label);
   if (c.offer_status === 'submitted') return pick('submitted');
