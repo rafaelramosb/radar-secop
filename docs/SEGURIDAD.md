@@ -21,7 +21,7 @@
 | Inyección SoQL | Valores entre comillas con escape de `'`, UNSPSC y montos validados (pruebas unitarias) |
 | XSS | Todo dato externo pasa por `esc()`; CSP `script-src 'self'` sin `unsafe-eval`; enlaces del expediente restringidos a dominios de SECOP |
 | CSV con fórmulas | Celdas que empiezan por `= + - @` se neutralizan |
-| Clickjacking y cabeceras | `frame-ancestors 'none'`, `X-Frame-Options DENY`, HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP (Vercel); CSP también en `<meta>` para hosts estáticos |
+| Clickjacking y cabeceras | `frame-ancestors 'none'`, `X-Frame-Options DENY`, HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy` (Vercel); CSP también en `<meta>` para hosts estáticos |
 | CORS | Lista de orígenes permitidos (Vercel del proyecto, GitHub Pages del dueño, localhost) más `ALLOWED_ORIGINS` |
 | Eliminación de cuenta | Requiere escribir ELIMINAR; borra archivos de Storage y el usuario (cascada en todas las tablas) |
 | Oferta | El cliente no puede escribir `offer_status` ni `estimate` (sin permiso de columna); solo la RPC `offer_action` con verificación de dueño, motivo o nombre del aprobador y transición válida (por aprobar → aprobada → presentada). Una oferta presentada no se puede descartar. Radar nunca recibe credenciales de SECOP II ni envía ofertas |
