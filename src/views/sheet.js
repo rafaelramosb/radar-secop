@@ -419,8 +419,8 @@ function paintCase() {
 
     <details class="more" ${exp.length ? '' : 'open'}><summary>1 · Documentos del expediente en SECOP II (${off.length})${keyDocs.length ? ` · ${keyDocs.filter((x) => x.loaded).length}/${keyDocs.length} clave cargados` : ''}</summary>
       <div class="stack" style="margin-top:10px">
-        ${pullable && !closed ? `<div class="pull-box stack">
-          <div class="row"><button class="btn pri" id="sh-pull" type="button">${icon('upload')} Traer documentos de SECOP</button><span class="small muted">Radar trae ${keyDocs.filter((x) => !x.loaded).length || pullable} documento${(keyDocs.filter((x) => !x.loaded).length || pullable) === 1 ? '' : 's'} del expediente, los carga y los analiza solo.</span></div>
+        ${(pullable || !off.length) && !closed ? `<div class="pull-box stack">
+          <div class="row"><button class="btn pri" id="sh-pull" type="button">${icon('upload')} Traer documentos de SECOP</button><span class="small muted">Radar trae los documentos para ofertar (pliego, estudios previos, anexos, formatos y adendas), los carga y los analiza solo.</span></div>
           <details class="more small"><summary>Primera vez: instala el marcador «Radar · enviar documentos» (10 segundos)</summary>
             <ol style="margin:6px 0 0;padding-left:18px"><li>Muestra la barra de marcadores (Ctrl+Shift+B o Cmd+Shift+B).</li><li>Arrastra este botón a la barra: <a class="btn sm" id="sh-bm" href="${esc(bookmarkletCode())}">Radar · enviar documentos</a></li><li>Pulsa «Traer documentos de SECOP». En la ventana de SECOP que se abre, pulsa el marcador.</li></ol>
             <p class="muted" style="margin:6px 0 0">El marcador usa tu propio navegador (donde SECOP sí permite descargar), solo descarga los archivos públicos que Radar le pide y no usa tus credenciales.</p></details>
@@ -579,17 +579,25 @@ function startPull() {
   const st = $('#sh-pull-st', dlg);
   const url = ctx.link?.url || c.initial_review?.link?.url;
   if (!url) { toast('No hay enlace público del expediente para abrir.', 'err'); return; }
-  let want = (ctx.official || []).filter((x) => x.r.need === 'yes' && !x.loaded);
-  if (!want.length) want = (ctx.official || []).filter((x) => x.r.need === 'ref' && !x.loaded && x.r.role !== 'budget');
-  want = want.slice(0, 15);
+  let total = 0;
+  // Elige qué traer: la lista de la página de SECOP (siempre al día) o, si no llega, el catálogo de Datos Abiertos.
+  const choose = (pageDocs) => {
+    const loaded = new Set((ctx?.docs || []).map((x) => normName(x.filename)));
+    const fromPage = pageDocs.map((d) => ({ ...d, r: docRole(d.name) })).filter((d) => !loaded.has(normName(d.name)));
+    const src = fromPage.length ? fromPage : (ctx?.official || []).filter((x) => !x.loaded).map((x) => ({ id: x.id, name: x.name, url: x.url, r: x.r }));
+    let want = src.filter((d) => d.r.need === 'yes');
+    if (!want.length) want = src.filter((d) => d.r.need === 'ref' && d.r.role !== 'budget');
+    want = want.slice(0, 15); total = want.length;
+    return want;
+  };
   const files = []; const failed = [];
   const say = (h) => { const e = $('#sh-pull-st', dlg); if (e) e.innerHTML = h; };
-  const bridge = pullFromSecop(url, want, {
-    onReady: (n) => say(`<b>SECOP conectado.</b> Trayendo ${n} documento${n === 1 ? '' : 's'}…`),
-    onFile: (f) => { if (f.ok) files.push(f.file); else failed.push(f.name); say(`Recibidos ${files.length} de ${want.length}${failed.length ? ` · ${failed.length} con error` : ''}…`); },
+  const bridge = pullFromSecop(url, choose, {
+    onReady: (n) => say(n ? `<b>SECOP conectado.</b> Trayendo ${n} documento${n === 1 ? '' : 's'}…` : 'SECOP conectado: no hay documentos nuevos por traer.'),
+    onFile: (f) => { if (f.ok) files.push(f.file); else failed.push(f.name); say(`Recibidos ${files.length} de ${total}${failed.length ? ` · ${failed.length} con error` : ''}…`); },
     onDone: async () => {
       try { bridge.window?.close(); } catch { /* la ventana pudo cerrarse */ }
-      say(`Recibidos ${files.length} de ${want.length}. Cargando al caso y analizando…`);
+      say(total ? `Recibidos ${files.length} de ${total}. Cargando al caso y analizando…` : 'Ya tienes cargados los documentos del expediente.');
       if (failed.length) toast(`SECOP no entregó: ${failed.join(', ')}. Si pidió verificar que eres humano, hazlo y vuelve a intentar.`, 'err');
       if (files.length) { const drop = $('[data-drop="expediente"]', dlg); await uploadFiles(files, 'expediente', null, $('[data-queue]', drop) || document.createElement('div')); }
     },
