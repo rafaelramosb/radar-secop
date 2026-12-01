@@ -223,6 +223,7 @@ export function flowStep(ps) {
 const ROLES = [
   ['adenda', /adenda/, 'Adenda', 'Cambia el pliego o el cronograma; prevalece sobre la versión anterior.', 'yes'],
   ['technical', /anexo tecnico|ficha tecnica|especificacion|requerimientos? tecnicos?/, 'Anexo técnico', 'Lo que debes entregar o cumplir: cantidades, versiones, niveles de servicio.', 'yes'],
+  ['risk', /matriz de riesgos?|riesgos previsibles/, 'Matriz de riesgos', 'Riesgos previsibles del contrato, su probabilidad y quién los asume.', 'ref'],
   ['format', /propuesta economica|formato|formulario|carta de presentacion|matriz|anexo \d|anexo no|anexos/, 'Formatos de la oferta', 'Formatos que la entidad exige diligenciar y firmar: carta, experiencia, propuesta económica.', 'yes'],
   ['evaluation', /evaluacion|acta de cierre|verificacion|consolidado|informe final|habilitantes/, 'Evaluación', 'Quiénes ofertaron, puntajes, quién quedó habilitado y por qué.', 'ref'],
   ['execution', /\bacta|poliza|garantia|pago|supervision|memorando|en ejecucion|entregable|liquidacion|informe de ejecucion|aprobacion polizas|seguimiento/, 'Ejecución del contrato', 'Actas, pólizas, pagos o supervisión de un contrato ya firmado.', 'no'],

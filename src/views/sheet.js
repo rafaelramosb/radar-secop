@@ -534,7 +534,9 @@ async function uploadFiles(files, kind, reqKey, queueEl) {
       st.textContent = 'Subiendo…'; bar.style.width = '75%';
       const fid = crypto.randomUUID();
       const base = `${uid}/${c.id}/${fid}`;
-      const up1 = await sb.storage.from('expedientes').upload(`${base}.${ext}`, file, { contentType: mimeOf(file.name), upsert: false });
+      // El tipo lo define la extensión: los archivos que llegan de SECOP traen tipos genéricos que el almacenamiento rechaza.
+      const body = file.type === mimeOf(file.name) ? file : new File([file], file.name, { type: mimeOf(file.name) });
+      const up1 = await sb.storage.from('expedientes').upload(`${base}.${ext}`, body, { contentType: mimeOf(file.name), upsert: false });
       if (up1.error) throw new Error('No se pudo subir el archivo: ' + up1.error.message);
       let textPath = null;
       if (ex.segments.length) {
@@ -585,7 +587,9 @@ function startPull() {
     const loaded = new Set((ctx?.docs || []).map((x) => normName(x.filename)));
     const fromPage = pageDocs.map((d) => ({ ...d, r: docRole(d.name) })).filter((d) => !loaded.has(normName(d.name)));
     const src = fromPage.length ? fromPage : (ctx?.official || []).filter((x) => !x.loaded).map((x) => ({ id: x.id, name: x.name, url: x.url, r: x.r }));
-    let want = src.filter((d) => d.r.need === 'yes');
+    // Primero lo que define la oferta (adendas, pliego, estudios previos, anexo técnico), luego formatos.
+    const PRI = { adenda: 0, pliego: 1, study: 2, technical: 3, schedule: 4, format: 5 };
+    let want = src.filter((d) => d.r.need === 'yes').sort((a, b) => (PRI[a.r.role] ?? 9) - (PRI[b.r.role] ?? 9));
     if (!want.length) want = src.filter((d) => d.r.need === 'ref' && d.r.role !== 'budget');
     want = want.slice(0, 15); total = want.length;
     return want;

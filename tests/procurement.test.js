@@ -80,6 +80,8 @@ test('documentos del expediente: qué es cada uno y si sirve para ofertar', () =
   assert.equal(r('Adenda No. 2.pdf').role, 'adenda');
   assert.equal(r('Informe de evaluación.pdf').role, 'evaluation');
   assert.equal(r('Acta de cierre.pdf').role, 'evaluation');
+  assert.equal(r('MATRIZ DE RIESGO SAMC ANALITICA 2026.pdf').role, 'risk');
+  assert.equal(r('S2 FORMATOS A-SAMC-108-2026 ANALITICA DE DATOS.xlsx').role, 'format');
   assert.equal(r('DOCUMENTOS PREVIOS.pdf', 'CO1.PCCNTR.1').need, 'ref');
 });
 
