@@ -324,3 +324,4 @@ table.t th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; 
 .flow-steps li.cur b { color: var(--accent-2); }
 .card.st-won { border-left-color: var(--ok); }
 .card.st-awarded, .card.st-closedproc { border-left-color: var(--muted); opacity: .92; }
+.pull-box { border: 1px dashed var(--accent); border-radius: var(--r); padding: 12px; background: var(--accent-soft); }
