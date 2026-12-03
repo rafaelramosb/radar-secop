@@ -334,7 +334,14 @@ async function summarizeDocs(list: Doc[], profile: Record<string, any>, row: Rec
     while (i < list.length) {
       const d = list[i++];
       const summary = Date.now() - started > budgetMs ? heuristicDocSummary({ segments: d.allSegments, filename: d.filename, doc_type: d.doc_type, kind: d.kind }, profile) : await summarizeOne(d, profile, row, useAI);
-      await admin().from('case_documents').update({ summary, summary_status: 'ready' }).eq('id', d.id);
+      let { error } = await admin().from('case_documents').update({ summary, summary_status: 'ready' }).eq('id', d.id);
+      if (error) {
+        // Respaldo: resumen más corto (sin literales) si el detallado no cabe.
+        console.error('resumen', d.filename, error.message);
+        const slim = { ...summary, asks: (summary.asks || []).slice(0, 30).map((a: any) => ({ ...a, details: (a.details || []).slice(0, 3) })) };
+        ({ error } = await admin().from('case_documents').update({ summary: slim, summary_status: 'ready' }).eq('id', d.id));
+        if (error) await admin().from('case_documents').update({ summary_status: 'failed' }).eq('id', d.id);
+      }
     }
   }));
 }
@@ -356,7 +363,7 @@ async function processCase(caseRow: Record<string, any>) {
   }
   // Resumen práctico de cada documento nuevo (qué es, datos clave con ubicación y ajuste al perfil).
   // Pendientes, de una versión anterior del resumen o sin texto legible (se describen por su nombre).
-  const toSummarize = docs.filter((d) => d.read_status !== 'blocked' && (d.summary_status === 'none' || (d.summary_status === 'ready' && d.summary_version < SUMMARY_VERSION)));
+  const toSummarize = docs.filter((d) => (d.read_status !== 'blocked' || !d.allSegments.length) && (d.summary_status === 'none' || (d.summary_status === 'ready' && d.summary_version < SUMMARY_VERSION)));
   if (toSummarize.length) {
     await setStage(caseRow.id, 'reading', `Resumiendo ${toSummarize.length} documento${toSummarize.length === 1 ? '' : 's'}`);
     await summarizeDocs(toSummarize, profile || {}, row, 60_000);

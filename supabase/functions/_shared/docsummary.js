@@ -99,6 +99,7 @@ export function findObject(segments) {
     const m = t.match(/\bOBJETO(?: DEL (?:CONTRATO|PROCESO))?\s*[:.]\s*[“"«]?\s*([^”"»]{25,700}?)\s*(?:[”"»]|\.\s|DOCUMENTO:|$)/i)
       || t.match(/\bObjeto\s*\|\s*([^|]{25,700}?)\s*(?:\||$)/)
       || t.match(/\bel objeto (?:del (?:presente )?(?:contrato|proceso)(?: de contratación)?|a contratar) (?:es|será|consiste en)[:\s]+[“"«]?([^”"»]{25,700}?)(?:[”"»]|\.\s|$)/i);
+    if (m && /x{5,}|\[incluir|_{4,}|\[indicar/i.test(m[1])) continue; // formato con espacios para diligenciar
     if (m) return { text: m[1].replace(/\s+(Tipo de Contrato|Modalidad|Plazo de ejecuci[oó]n|Valor|Presupuesto)\b.*$/i, '').replace(/\s+/g, ' ').replace(/\s+([.,;])/g, '$1').trim().replace(/\.$/, ''), loc: seg.loc || '' };
   }
   return null;
