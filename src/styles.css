@@ -327,3 +327,15 @@ table.t th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; 
 .pull-box { border: 1px dashed var(--accent); border-radius: var(--r); padding: 12px; background: var(--accent-soft); }
 .kpis.k5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @media (max-width: 760px) { .kpis.k5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Lo que piden: exigencias cruzadas con el perfil */
+.offer-asks { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r); padding: 14px; background: var(--surface); }
+.doc-object { border-radius: var(--r); background: var(--accent-soft); padding: 10px 12px; display: grid; gap: 2px; }
+.doc-object > div { font-weight: 600; }
+.asks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ask-row { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 10px; align-items: start; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.ask-row:last-child { border-bottom: 0; }
+.ask-row > .tag { justify-self: start; white-space: normal; text-align: center; }
+.ask-details { margin: 4px 0 2px; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.ask-group > summary .tag { margin-left: 4px; font-weight: 500; }
+@media (max-width: 560px) { .ask-row { grid-template-columns: 1fr; gap: 4px; } }

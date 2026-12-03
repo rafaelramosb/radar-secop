@@ -119,3 +119,13 @@ Resultado en producción (Vercel): 29/29 (F01–F14), 34/34 (piloto, etapas, ofe
 - Nueva sección **Historial SECOP**: ofertas de la empresa y su grupo (3 años) con resultado, contratos firmados y contratos por renovar. Para Cala/INFORMESE: 55 contratos, 5 por renovar en los próximos 4 meses.
 - El piloto incluye las ofertas propias al revisar cada 12 h el estado de los casos y avisa cuando una oferta se gana o se pierde.
 - Pruebas unitarias: 28/28.
+
+## v7 · 2 dic 2026 · Resumen detallado por documento y «Lo que piden en esta oferta»
+
+- Cada documento cargado muestra **qué se contrata** (el objeto en palabras de la entidad), un resumen y **lo que pide**, agrupado en alcance, componentes técnicos y licencias, soporte y niveles de servicio, entregables, personal, experiencia, capacidad financiera, documentos, puntaje y garantías/plazo/pago, con su página.
+- En las secciones técnicas (especificaciones, alcance, obligaciones, entregables) cada numeral se presenta con sus literales; los formatos de la oferta y los riesgos a cargo del contratista se listan aparte.
+- Cada exigencia se cruza con el perfil: «Lo cubres» (producto del catálogo o dato que la respalda), «Parcial», «No está en tu perfil», «Por aportar» o «Informativo». Los indicadores financieros se comparan con los registrados (p. ej. «endeudamiento: exigen ≤ 0,51, tienes 0,45 ✓»).
+- Arriba del caso, **Lo que piden en esta oferta** consolida el objeto y las exigencias de todos los documentos, sin duplicados, con la cobertura del perfil.
+- Con IA el resumen sigue el mismo esquema y se valida (categorías, estados, ubicaciones y productos del catálogo); sin IA lo hace el motor de reglas.
+- Word 97-2003 (.doc), también dentro de ZIP, ahora se lee; si no tiene texto legible, se describe por su nombre.
+- Prueba con el pliego real del Aeropuerto Matecaña (72 páginas): objeto exacto, 15 exigencias técnicas con literales, indicadores comparados, 9 documentos por aportar y 6 formatos. Pruebas unitarias: 34/34.

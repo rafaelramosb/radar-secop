@@ -107,6 +107,27 @@ async function officeSegments(buf, ext, prefix = '') {
 }
 
 /**
+ * Texto de un Word 97-2003 (.doc) sin librerías: el contenido está en UTF-16LE o en 8 bits (cp1252)
+ * dentro del flujo WordDocument. Se toman los tramos legibles más largos y se descartan restos binarios.
+ */
+function legacyDocText(buf) {
+  const bytes = new Uint8Array(buf);
+  const runs16 = []; let cur = '';
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const c = bytes[i] | (bytes[i + 1] << 8);
+    const ok = (c >= 32 && c < 0x2000) || c === 9 || c === 10 || c === 13;
+    if (ok) cur += c === 13 ? '\n' : String.fromCharCode(c); else { if (cur.length >= 20) runs16.push(cur); cur = ''; }
+  }
+  if (cur.length >= 20) runs16.push(cur);
+  const latin = new TextDecoder('windows-1252').decode(bytes);
+  const runs8 = latin.match(/[\t\r\n -~¡-ÿ]{20,}/g) || [];
+  const score = (rs) => rs.join(' ').replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ ]/g, '').length;
+  const best = score(runs16) >= score(runs8) ? runs16 : runs8;
+  const words = (r) => (r.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}/g) || []).length;
+  return best.filter((r) => words(r) >= 3 && words(r) / Math.max(1, r.length / 6) > 0.4).map((r) => r.replace(/\r/g, '\n')).join('\n').trim();
+}
+
+/**
  * Extrae el texto de un archivo. Devuelve { segments:[{loc,text}], pages, chars, status:'read'|'partial'|'blocked', detail }.
  */
 export async function extractText(file, onProgress) {
@@ -117,23 +138,25 @@ export async function extractText(file, onProgress) {
     if (ext === 'pdf') { const r = await pdfSegments(buf, '', onProgress); segments = r.segs; pages = r.pages; truncated = r.truncated; }
     else if (ext === 'docx' || ext === 'xlsx') segments = await officeSegments(buf, ext);
     else if (ext === 'txt' || ext === 'csv') segments = chunk(new TextDecoder().decode(buf), ext === 'csv' ? 'Filas' : 'Parte');
+    else if (ext === 'doc') { const t = legacyDocText(buf); segments = t.length > 80 ? chunk(t, 'Sección') : []; if (!segments.length) detail = 'No se pudo leer el texto de este Word antiguo: guárdalo como DOCX para una lectura completa.'; }
     else if (ext === 'zip') {
       const zip = await JSZip.loadAsync(buf);
       const entries = Object.values(zip.files).filter((f) => !f.dir && !/(^|\/)(__MACOSX|\.)/.test(f.name)).slice(0, 30);
       for (const [i, entry] of entries.entries()) {
         const iext = extOf(entry.name);
-        if (!['pdf', 'docx', 'xlsx', 'txt', 'csv'].includes(iext)) continue;
+        if (!['pdf', 'doc', 'docx', 'xlsx', 'txt', 'csv'].includes(iext)) continue;
         const ibuf = await entry.async('arraybuffer');
         if (ibuf.byteLength > MAX_BYTES) continue;
         const pre = `${entry.name.split('/').pop()} › `;
         if (iext === 'pdf') segments.push(...(await pdfSegments(ibuf, pre)).segs);
         else if (iext === 'docx' || iext === 'xlsx') segments.push(...(await officeSegments(ibuf, iext, pre)));
+        else if (iext === 'doc') { const t = legacyDocText(ibuf); if (t.length > 80) segments.push(...chunk(t, pre + 'Sección')); }
         else segments.push(...chunk(new TextDecoder().decode(ibuf), pre + 'Parte'));
         onProgress?.((i + 1) / entries.length);
       }
       if (!segments.length) detail = 'El ZIP no contiene PDF, Word, Excel o texto legibles.';
     } else {
-      detail = ext === 'doc' || ext === 'xls' ? 'Formato antiguo de Office: guarda el archivo como DOCX o XLSX para leer su texto.' : 'Imagen: se conserva como soporte; su texto no se lee automáticamente.';
+      detail = ext === 'xls' || ext === 'doc' ? 'Formato antiguo de Office: guarda el archivo como DOCX o XLSX para leer su texto.' : 'Imagen: se conserva como soporte; su texto no se lee automáticamente.';
     }
   } catch (e) {
     console.error(e);

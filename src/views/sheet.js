@@ -11,6 +11,7 @@ import { estimateViability, levelOf } from '../shared/estimate.js';
 import { journey, journeyHTML } from '../shared/journey.js';
 import { procStatus, awardInfo, marketHistory, flowStep, docRole, NEED_LABEL } from '../shared/procurement.js';
 import { bookmarkletCode, pullFromSecop, connectSecop } from '../lib/secopbridge.js';
+import { ASK_CATEGORIES, consolidateAsks } from '../shared/docsummary.js';
 
 const CASE_STATUS = {
   awaiting_documents: ['Esperando documentos', 'warn'], queued: ['En cola', 'acc'], reading: ['Leyendo documentos', 'acc'], comparing: ['Comparando con tu perfil', 'acc'],
@@ -358,25 +359,70 @@ function metric(report) {
     <p class="small muted">${report.coverage?.complete ? 'Cobertura documental completa.' : 'Revisión parcial: los porcentajes describen solo los requisitos identificados en los documentos leídos.'} No es probabilidad de adjudicación.</p></div>`;
 }
 
-/** Tarjeta de documento con resumen, datos clave, ubicación y ajuste al perfil. */
+const MATCH = { yes: ['Lo cubres', 'ok', 'cubiertas'], partial: ['Parcial', 'warn', 'parciales'], no: ['No está en tu perfil', 'bad', 'sin cubrir'], todo: ['Por aportar', 'acc', 'por aportar'], info: ['Informativo', '', 'informativas'] };
+
+/** Exigencias agrupadas por categoría, con su cruce contra el perfil. */
+function asksHTML(asks, { withFile = false, openFirst = 2 } = {}) {
+  const groups = ASK_CATEGORIES.map(([k, l]) => [k, l, asks.filter((a) => a.category === k)]).filter(([, , list]) => list.length);
+  return groups.map(([, label, list], i) => {
+    const count = (st) => list.filter((a) => (a.match?.status || 'info') === st).length;
+    const badges = ['yes', 'partial', 'no', 'todo'].filter((st) => count(st)).map((st) => `<span class="tag ${MATCH[st][1]}">${count(st)} ${MATCH[st][2]}</span>`).join('');
+    return `<details class="more ask-group" ${i < openFirst ? 'open' : ''}><summary>${esc(label)} (${list.length}) ${badges}</summary>
+      <ul class="asks">${list.map((a) => {
+        const st = a.match?.status || 'info'; const [ml, mc] = MATCH[st] || MATCH.info;
+        const meta = [a.match?.by && st !== 'no' ? `Con: ${a.match.by}` : '', a.match?.note && st !== 'info' ? a.match.note : '', withFile && a.file ? a.file : '', a.loc].filter(Boolean);
+        return `<li class="ask-row"><span class="tag ${mc}">${esc(ml)}</span><div><div>${esc(a.text)}</div>${(a.details || []).length ? `<ul class="ask-details">${a.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : ''}${meta.length ? `<div class="small muted">${meta.map(esc).join(' · ')}</div>` : ''}</div></li>`;
+      }).join('')}</ul></details>`;
+  }).join('');
+}
+
+/** Barra de cobertura: cuántas exigencias comparables cubre el perfil. */
+function coverageHTML(cov, todo = 0) {
+  if (!cov || !cov.graded) return todo ? `<p class="small" style="margin:0"><b>${todo}</b> documento(s) o formato(s) por aportar.</p>` : '';
+  const pc = (n) => Math.round((n / cov.graded) * 100);
+  const missing = cov.missing ?? cov.graded - cov.covered - cov.partial;
+  return `<div class="meter"><div class="row small" style="gap:10px"><span><b class="num">${cov.covered}</b> cubiertas</span><span><b class="num">${cov.partial}</b> parciales</span><span><b class="num">${missing}</b> sin cubrir</span><span class="muted">de ${cov.graded} comparables con tu perfil${todo ? ` · ${todo} por aportar` : ''}</span></div>
+    <div class="bar" role="img" aria-label="${cov.covered} cubiertas, ${cov.partial} parciales, ${missing} sin cubrir"><span style="width:${pc(cov.covered)}%;background:var(--ok)"></span><span style="width:${pc(cov.partial)}%;background:var(--warn)"></span><span style="width:${pc(missing)}%;background:var(--bad)"></span></div></div>`;
+}
+
+/** Lo que piden en esta oferta: objeto y exigencias de todos los documentos leídos, cruzadas con el perfil. */
+function offerAsksHTML(exp) {
+  const con = consolidateAsks(exp.filter((x) => x.summary_status === 'ready').map((x) => ({ filename: x.filename, summary: x.summary })), ctx.row?.descripci_n_del_procedimiento || ctx.row?.nombre_del_procedimiento || '');
+  const pending = exp.filter((x) => x.summary_status !== 'ready' || !Array.isArray(x.summary?.asks)).length;
+  if (!con.asks.length && !con.object) return '';
+  const todo = con.asks.filter((a) => a.match?.status === 'todo').length;
+  return `<section class="offer-asks stack">
+    <div class="row"><div class="sec-title" style="margin:0">Lo que piden en esta oferta</div><span class="spacer"></span><span class="small muted">${con.docs} documento${con.docs === 1 ? '' : 's'} leído${con.docs === 1 ? '' : 's'}${pending ? ` · ${pending} en preparación` : ''}</span></div>
+    ${con.object ? `<div class="doc-object"><span class="small muted">Qué se contrata</span><div>${esc(con.object.text)}</div><span class="small muted">${esc([con.object.file, con.object.loc].filter(Boolean).join(' · '))}</span></div>` : ''}
+    ${coverageHTML(con.coverage, todo)}
+    ${con.asks.length ? asksHTML(con.asks, { withFile: true, openFirst: 3 }) : '<p class="small muted" style="margin:0">Las exigencias aparecen cuando Radar termina de leer los documentos.</p>'}
+    <p class="small muted" style="margin:0">«Lo cubres» y «Parcial» se calculan con tu catálogo de productos y servicios, palabras clave, certificaciones, equipo, experiencia e indicadores registrados en Mi perfil. Confirma cada punto antes de ofertar.</p>
+  </section>`;
+}
+
+/** Tarjeta de documento: qué se contrata, resumen, lo que pide (cruzado con el perfil) y datos clave. */
 function docCard(x, closed, working) {
   const [l, k] = SRC_STATUS[x.read_status] || [x.read_status, ''];
   const sm = x.summary_status === 'ready' ? x.summary || {} : null;
   const fit = sm?.fit || {};
   const lv = typeof fit.score === 'number' ? levelOf(fit.score)[3] : '';
+  const asks = Array.isArray(sm?.asks) ? sm.asks : null;
+  const todo = asks ? asks.filter((a) => a.match?.status === 'todo').length : 0;
   return `<article class="doc-card">
     <div class="row" style="gap:8px"><b style="overflow-wrap:anywhere">${esc(x.filename)}</b><span class="tag">${esc(x.kind === 'soporte' ? (x.requirement_key ? 'Soporte de requisito' : 'Soporte general') : DOC_TYPE_LABELS[x.doc_type] || x.doc_type)}</span><span class="tag ${k}">${esc(l)}</span><span class="spacer"></span>
       ${typeof fit.score === 'number' ? `<span class="row small lv-${lv}" style="gap:6px"><span class="muted">${x.kind === 'soporte' ? 'Acredita' : 'Ajuste con tu perfil'}</span><span class="mini-bar" style="width:90px"><span style="width:${fit.score}%"></span></span><b class="num">${fit.score} %</b></span>` : ''}
       ${closed ? '' : `<button class="icon-btn" data-deldoc="${x.id}" aria-label="Eliminar ${esc(x.filename)}" title="Eliminar">${icon('trash')}</button>`}</div>
     <div class="small muted">${x.pages ? x.pages + ' págs · ' : ''}${(x.text_chars || 0).toLocaleString('es-CO')} caracteres${sm ? ' · resumen ' + (sm.engine === 'ai' ? 'con IA' : 'automático') : ''}</div>
-    ${sm ? `<p style="margin:0">${esc(sm.summary || '')}</p>
+    ${sm ? `${sm.object?.text ? `<div class="doc-object"><span class="small muted">Qué se contrata</span><div>${esc(sm.object.text)}</div>${sm.object.loc ? `<span class="small muted">${esc(sm.object.loc)}</span>` : ''}</div>` : ''}
+      <p style="margin:0">${esc(sm.summary || '')}</p>
       ${(sm.alerts || []).length ? `<div class="note warn small"><b>Atención:</b> ${sm.alerts.map(esc).join(' · ')}</div>` : ''}
-      <div class="grid2">
+      ${asks ? `${coverageHTML(sm.coverage, todo)}${asks.length ? `<details class="more" open><summary>Lo que pide este documento (${asks.length})</summary><div style="margin-top:6px">${asksHTML(asks, { openFirst: 1 })}</div></details>` : ''}` : ''}
+      ${(fit.aligned || []).length || (fit.gaps || []).length ? `<details class="more"${asks ? '' : ' open'}><summary>Coincidencias y brechas con tu empresa</summary><div class="grid2" style="margin-top:6px">
         ${(fit.aligned || []).length ? `<div class="note ok small"><b>Coincide con tu empresa</b><ul>${fit.aligned.map((y) => `<li>${esc(y)}</li>`).join('')}</ul></div>` : '<div></div>'}
         ${(fit.gaps || []).length ? `<div class="note bad small"><b>Te falta o debes preparar</b><ul>${fit.gaps.map((y) => `<li>${esc(y)}</li>`).join('')}</ul></div>` : '<div></div>'}
-      </div>
+      </div></details>` : ''}
       ${(sm.key_facts || []).length ? `<details class="more"><summary>Datos clave del documento (${sm.key_facts.length})</summary><dl class="facts" style="margin-top:8px">${sm.key_facts.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.value)}${f.loc ? ` <span class="small muted">· ${esc(f.loc)}</span>` : ''}</dd>`).join('')}</dl></details>` : ''}`
-      : `<p class="small muted" style="margin:0">${working ? 'Resumen en preparación…' : x.text_chars ? 'Se resume en el próximo análisis (arranca solo).' : 'Sin texto legible: carga una versión con texto seleccionable.'}</p>`}
+      : `<p class="small muted" style="margin:0">${working ? 'Resumen en preparación…' : x.text_chars ? 'Se resume en el próximo análisis (arranca solo).' : 'Sin texto legible: se describe por su nombre en el próximo análisis.'}</p>`}
   </article>`;
 }
 
@@ -419,6 +465,7 @@ function paintCase() {
     ${c.stage_note ? `<p class="small muted">${esc(c.stage_note)}</p>` : ''}
     ${working ? '<div class="progress"><span style="width:60%"></span></div><p class="small muted">Puedes cerrar la ficha; el resultado llegará a tu bandeja de alertas.</p>' : ''}
     ${refOnly ? `<div class="note small"><b>Caso de referencia.</b> ${esc(ctx.proc.label)}: no hay oferta que preparar. Carga los documentos que quieras estudiar (propuesta del contratista, estudio de mercado, estudios previos) y Radar te dice qué contiene cada uno y cuánto se parece a lo que ofreces.</div>` : ''}
+    ${exp.length ? offerAsksHTML(exp) : ''}
     ${ir.missing?.length && !refOnly ? `<div class="note warn"><b>Datos del perfil que faltan para acreditar requisitos habituales:</b> ${esc(ir.missing.join(', '))}. <a href="#/mi-perfil">Completar perfil</a></div>` : ''}
 
     <details class="more" ${exp.length ? '' : 'open'}><summary>1 · Documentos del expediente en SECOP II (${off.length})${keyDocs.length ? ` · ${keyDocs.filter((x) => x.loaded).length}/${keyDocs.length} clave cargados` : ''}</summary>
@@ -439,7 +486,7 @@ function paintCase() {
 
     <div class="stack">
       <div class="sec-title" style="margin:0">2 · Documentos cargados al caso</div>
-      ${exp.length ? `<p class="small muted">Cada documento trae un resumen práctico, sus datos clave con la ubicación en el archivo y cuánto se ajusta a tu perfil y productos.</p><div class="stack">${exp.map((x) => docCard(x, closed, working)).join('')}</div>` : ''}
+      ${exp.length ? `<p class="small muted">Cada documento trae qué se contrata, un resumen, lo que pide (con su ubicación) y si tu perfil lo cubre.</p><div class="stack">${exp.map((x) => docCard(x, closed, working)).join('')}</div>` : ''}
       ${closed ? '' : refOnly ? `<details class="more"${exp.length ? ' open' : ''}><summary>Estudiar documentos de este proceso (opcional)</summary><div style="margin-top:8px">${uploader('expediente')}</div></details>` : uploader('expediente')}
     </div>
 
