@@ -8,7 +8,7 @@
 // Compartido por el servidor (respaldo cuando la IA no está disponible), el navegador y las pruebas.
 import { normalize } from './affinity.js';
 
-export const SUMMARY_VERSION = 2;
+export const SUMMARY_VERSION = 3;
 
 /** Categorías de exigencias, en el orden en que se muestran. */
 export const ASK_CATEGORIES = [
@@ -44,22 +44,54 @@ const FACTS = [
 /** Une las líneas cortadas del PDF y repara números partidos («202 6» → «2026»). */
 const tidy = (t) => String(t || '').replace(/\s*\n\s*/g, ' ').replace(/\b(\d{3}) (\d)\b/g, '$1$2').replace(/\s{2,}/g, ' ').trim();
 
-/** Cláusulas: numerales («1.», «2.2.1», «(a)», «a.»), viñetas y oraciones, con su ubicación. Sin encabezados de página repetidos. */
+const BULLET = /^[✓✔•▪●◦–\-➢►]\s*/;
+const CONNECTOR = /(?:[,;:(]|\b(?:de|del|la|el|los|las|y|o|e|en|con|para|por|a|al|que|un|una|su|sus|se|sin|entre|como|sobre|cada|este|esta)\b)$/i;
+const STARTS_NEW = /^(?:[✓✔•▪●◦–\-➢►]|\d{1,2}(?:\.\d{1,2}){0,4}\.?\s|\([a-z0-9]{1,4} ?\)|[a-h]\.\s|[A-ZÁÉÍÓÚÑ¿“"])/;
+
+/** Líneas repetidas en muchas páginas (membretes, direcciones, «Página X de Y», clasificación). */
+function repeatedLines(segments) {
+  const count = new Map();
+  for (const seg of segments || []) {
+    const seen = new Set(String(seg.text || '').split('\n').map((l) => normalize(l).replace(/\b\d+\b/g, '#')).filter((l) => l.length >= 4 && l.length <= 160));
+    for (const l of seen) count.set(l, (count.get(l) || 0) + 1);
+  }
+  const n = (segments || []).length;
+  return new Set([...count].filter(([, c]) => c >= 3 && c >= n * 0.3).map(([l]) => l));
+}
+
+/** Une las líneas del PDF en líneas lógicas: separa ítems de lista y títulos, une oraciones cortadas. */
+function logicalLines(text, drop) {
+  const raw = String(text || '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l && !drop.has(normalize(l).replace(/\b\d+\b/g, '#')) && !/^p[aá]gina \d+( de \d+)?$/i.test(l));
+  if (!raw.length) return [];
+  const lens = raw.map((l) => l.length).sort((a, b) => a - b);
+  const wide = Math.max(60, lens[Math.floor(lens.length * 0.85)] || 80);
+  const out = []; let cur = raw[0]; let last = raw[0];
+  for (const l of raw.slice(1)) {
+    const breakHere = last.length < wide * 0.72 && !CONNECTOR.test(last) && STARTS_NEW.test(l);
+    if (breakHere || (BULLET.test(l) && !CONNECTOR.test(last)) || /^\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+[A-ZÁÉÍÓÚÑ]/.test(l) && !CONNECTOR.test(last)) { out.push(cur); cur = l; } else cur += ' ' + l;
+    last = l;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** Cláusulas: numerales («1.», «2.2.1», «(a)», «a.»), viñetas, líneas de lista y oraciones, con su ubicación. */
 function clauses(segments) {
+  const drop = repeatedLines(segments);
   const raw = [];
   for (const seg of segments || []) {
-    const t = tidy(seg.text);
-    const parts = t.split(/\s(?=(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+[A-ZÁÉÍÓÚÑ(“"])|(?:\([a-z]{1,4} ?\)\s)|(?:[a-h]\.\s+[A-ZÁÉÍÓÚÑ])|(?:[•▪●◦–-]\s))|(?<=[.;])\s+(?=[A-ZÁÉÍÓÚÑ¿(])/);
-    let carry = '';
-    for (const p of parts) {
-      const s = (carry + p).replace(/^[•▪●◦–-]\s*/, '').trim();
-      // Un numeral suelto («1.», «2.2.», «a.») se une con el texto que sigue.
-      if (/^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[a-h]\.|\([a-z]{1,4} ?\))$/i.test(s)) { carry = s + ' '; continue; }
-      carry = '';
-      if (s.length >= 25) raw.push({ loc: seg.loc || '', s: s.length > 900 ? s.slice(0, 900) : s });
+    for (const line of logicalLines(seg.text, drop)) {
+      const t = tidy(line);
+      const parts = t.split(/\s(?=(?:\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+[A-ZÁÉÍÓÚÑ(“"])|(?:\([a-z]{1,4} ?\)\s)|(?:[a-h]\.\s+[A-ZÁÉÍÓÚÑ])|(?:[✓✔•▪●◦–➢►]\s))|(?<=[.;])\s+(?=[A-ZÁÉÍÓÚÑ¿(])/);
+      let carry = '';
+      for (const p of parts) {
+        const s = (carry + p).replace(BULLET, '').trim();
+        if (/^(?:\d{1,2}(?:\.\d{1,2}){0,4}\.?|[a-h]\.|\([a-z]{1,4} ?\))$/i.test(s)) { carry = s + ' '; continue; }
+        carry = '';
+        if (s.length >= 18) raw.push({ loc: seg.loc || '', s: s.length > 900 ? s.slice(0, 900) : s });
+      }
     }
   }
-  // Encabezados y pies de página: el mismo texto en 3 o más páginas.
   const where = new Map();
   for (const c of raw) { const k = normalize(c.s).slice(0, 50); if (!where.has(k)) where.set(k, new Set()); where.get(k).add(c.loc); }
   return raw.filter((c) => (where.get(normalize(c.s).slice(0, 50))?.size || 0) < 3);
@@ -82,12 +114,14 @@ const CAT_RULES = [
 
 const ASK_SIGNAL = /\b(debe|deberan?|deber[aá]|se requiere|requerid[oa]s?|exige|exigira|como minimo|minimo|maximo|hasta|incluir|incluye|incluira|contar con|garantizar|suministrar|proveer|entregar|realizar|mantener|cumplir|acreditar|presentar|aportar|allegar|disponer|asegurar|obligaciones?)\b/;
 const PROCEDURE = /manifestacion de interes|audiencia|observaciones (al|a los|sobre)|cronograma|sorteo|expedicion de adendas|veedur|convocatoria limitada|mipyme|oferta electronica|en el secop|plataforma (del )?secop|propuesta (electronica|en linea)/;
-const BOILER = /protocolo de fallas|respuestas? a los tickets|primeros auxilios|confidencialidad|reservad[oa]s?|cedula de ciudadania|\bsigla\b|correo electronico|secop ii|colombia compra eficiente|indisponibilidad|falla (general|particular)|ley \d|decreto \d|articulo \d|codigo civil|ministerio publico|supervisor (y|o) (el )?interventor|facultad de modificar|multas?\b|clausula penal|caducidad|terminacion unilateral|liquidacion del contrato|pacto de integridad|seguridad aeroportuaria|habeas data|tratamiento de datos personales|domicilio contractual/;
+const BOILER = /\((carrera|calle)\b|objeto de la entidad|se encuentran en el numeral|\bpiso \d|\bedificio\b|\bcarrera \d|\bcalle \d|sotano|gestion ambiental|seguridad y salud en el trabajo|\bsst\b|residuos|recursos naturales|ahorr(ar|o) (de )?(agua|energia)|constitucion|lealtad y buena fe|obligaciones generales|legislacion aplicable|protocolo de fallas|respuestas? a los tickets|primeros auxilios|confidencialidad|reservad[oa]s?|cedula de ciudadania|\bsigla\b|correo electronico|secop ii|colombia compra eficiente|indisponibilidad|falla (general|particular)|ley \d|decreto \d|articulo \d|codigo civil|ministerio publico|supervisor (y|o) (el )?interventor|facultad de modificar|multas?\b|clausula penal|caducidad|terminacion unilateral|liquidacion del contrato|pacto de integridad|seguridad aeroportuaria|habeas data|tratamiento de datos personales|domicilio contractual/;
 const STOP = new Set(('para como entre sobre desde hasta segun dentro donde cuando cada todo toda todos todas este esta estos estas dicho dicha mismo misma deben debera deberan debe sera seran podra contrato contratista entidad proponente oferta ofertas proceso numero articulo pliego documento anexo cual cuales tiene tienen sido ello caso servicio servicios minimo maximo durante cobertura vigencia mediante parte partes forma acuerdo traves solo sean sera haya hayan cumplir incluir realizar garantizar contar presentar acreditar entregar todos cuenta caso '
   + 'datos informacion solucion sistema sistemas gestion actividades actividad necesarias necesario requerido requeridos requerida tecnico tecnica tecnicos especializado especializada proyecto proyectos objeto alcance condiciones relacion relacionados aquellos aquellas otros otras general generales especifica especifico nivel niveles calidad').split(' '));
 
 // Variantes que significan lo mismo para el cruce con el perfil.
 const SYN = { dashboards: 'tablero', dashboard: 'tablero', tableros: 'tablero', cloud: 'nube', analytics: 'analitica', analitico: 'analitica', analiticos: 'analitica', bi: 'inteligencia', business: 'inteligencia', intelligence: 'inteligencia', licencias: 'licencia', licenciamiento: 'licencia', capacitaciones: 'capacitacion', formacion: 'capacitacion', entrenamiento: 'capacitacion', training: 'capacitacion', soporte: 'soporte', support: 'soporte', datawarehouse: 'bodega', warehouse: 'bodega', lago: 'lake', lakehouse: 'lake', etl: 'integracion', integraciones: 'integracion', pipelines: 'integracion', pronostico: 'prediccion', pronosticos: 'prediccion', predictivo: 'prediccion', predictiva: 'prediccion', forecasting: 'prediccion', modelos: 'modelo', machine: 'aprendizaje', learning: 'aprendizaje', ia: 'artificial', ai: 'artificial', azure: 'azure', aws: 'aws', gcp: 'google', mineria: 'mineria' };
+// Palabras comunes en documentos técnicos: por sí solas no prueban que el perfil cubra la exigencia.
+const WEAK = new Set('soporte licencia diseno automatico administracion mantenimiento operacion operativo servicio plataforma seguridad gestion monitoreo configuracion actualizacion version usuario acceso red tiempo instalacion documentacion capacitacion infraestructura componente funcionamiento disponibilidad respaldo integracion modelo tecnologia equipo personal remoto sitio mensual diario anual control reporte informe entrega cumplimiento procedimiento proceso hardware software'.split(' '));
 const stem = (w) => SYN[w] || (w.length >= 6 && w.endsWith('es') ? w.slice(0, -2) : w.length >= 5 && w.endsWith('s') ? w.slice(0, -1) : w);
 const tokens = (txt) => [...new Set(normalize(txt).split(' ').filter((w) => (w.length >= 3 || ['bi', 'ia', 'ai'].includes(w)) && !STOP.has(w) && !/^\d+$/.test(w)).map(stem))];
 
@@ -96,10 +130,11 @@ const tokens = (txt) => [...new Set(normalize(txt).split(' ').filter((w) => (w.l
 export function findObject(segments) {
   for (const seg of segments || []) {
     const t = tidy(seg.text);
-    const m = t.match(/\bOBJETO(?: DEL (?:CONTRATO|PROCESO))?\s*[:.]\s*[“"«]?\s*([^”"»]{25,700}?)\s*(?:[”"»]|\.\s|DOCUMENTO:|$)/i)
+    const m = t.match(/(?:^|[\s“"])(?:\d{1,2}(?:\.\d{1,2})*\.?\s*)?(?:OBJETO|Objeto)(?: DEL (?:CONTRATO|PROCESO)| del (?:contrato|proceso))?\s*[:.]\s*[“"«]?\s*([^”"»•]{25,700}?)\s*(?:[”"»]|\.\s|DOCUMENTO:|$)/)
+      || t.match(/(?:^|\s)(?:\d{1,2}\.?\s*)?OBJETO\s+([A-ZÁÉÍÓÚÑ][a-záéíóúñ,][^]{25,600}?)(?:\.\s|\.$)/)
       || t.match(/\bObjeto\s*\|\s*([^|]{25,700}?)\s*(?:\||$)/)
       || t.match(/\bel objeto (?:del (?:presente )?(?:contrato|proceso)(?: de contratación)?|a contratar) (?:es|será|consiste en)[:\s]+[“"«]?([^”"»]{25,700}?)(?:[”"»]|\.\s|$)/i);
-    if (m && /x{5,}|\[incluir|_{4,}|\[indicar/i.test(m[1])) continue; // formato con espacios para diligenciar
+    if (m && /x{5,}|\[incluir|_{4,}|\[indicar|\.{5,}|…{2,}/i.test(m[1])) continue; // formato con espacios para diligenciar
     if (m) return { text: m[1].replace(/\s+(Tipo de Contrato|Modalidad|Plazo de ejecuci[oó]n|Valor|Presupuesto)\b.*$/i, '').replace(/\s+/g, ' ').replace(/\s+([.,;])/g, '$1').trim().replace(/\.$/, ''), loc: seg.loc || '' };
   }
   return null;
@@ -145,16 +180,21 @@ export function matchAsk(ask, profile = {}, idx = profileIndex(profile)) {
     default: {
       const t = tokens(ask.text);
       if (!t.length) return { status: 'info', by: '', note: '' };
+      const strength = (hit) => hit.reduce((acc, w) => acc + (WEAK.has(w) ? 0.5 : 1), 0);
       let best = null;
       for (const it of idx.items) {
         const hit = t.filter((w) => it.toks.has(w));
-        if (!best || hit.length > best.hit.length) best = { name: it.name, hit };
+        const strong = hit.filter((w) => !WEAK.has(w));
+        const sc = strength(hit);
+        if (!best || sc > best.sc) best = { name: it.name, hit, strong, sc };
       }
-      if (best && (best.hit.length >= 2 || (best.hit.length === 1 && best.hit[0].length >= 4 && !['soporte', 'licencia', 'capacitacion', 'modelo'].includes(best.hit[0]) && t.length <= 6))) return { status: 'yes', by: best.name, note: `Relacionado por: ${best.hit.slice(0, 4).join(', ')}.` };
-      const fieldHits = idx.fields.map((f) => ({ label: f.label, hit: t.filter((w) => f.toks.has(w)) })).sort((a, b) => b.hit.length - a.hit.length)[0];
-      if ((best && best.hit.length === 1) || (fieldHits && fieldHits.hit.length >= 1)) {
-        const why = best?.hit.length ? `${best.name} (${best.hit[0]})` : `${fieldHits.label} (${fieldHits.hit.slice(0, 3).join(', ')})`;
-        return { status: 'partial', by: best?.hit.length ? best.name : fieldHits.label, note: `Relación parcial con ${why}: confirma que lo cubres.` };
+      if (best && best.strong.length >= 2 && best.sc >= 2.5) return { status: 'yes', by: best.name, note: `Relacionado por: ${best.hit.slice(0, 5).join(', ')}.` };
+      if (best && best.strong.length === 1 && best.sc >= 2) return { status: 'partial', by: best.name, note: `Relación parcial con ${best.name} (${best.hit.slice(0, 4).join(', ')}): confirma que lo cubres.` };
+      const fieldHits = idx.fields.map((f) => ({ label: f.label, hit: t.filter((w) => f.toks.has(w) && !WEAK.has(w)) })).sort((a, b) => b.hit.length - a.hit.length)[0];
+      if ((best && best.strong.length >= 1) || (fieldHits && fieldHits.hit.length >= 1)) {
+        const by = best?.strong.length ? best.name : fieldHits.label;
+        const words = best?.strong.length ? best.strong : fieldHits.hit;
+        return { status: 'partial', by, note: `Relación parcial con ${by} (${words.slice(0, 3).join(', ')}): confirma que lo cubres.` };
       }
       return { status: 'no', by: '', note: 'No aparece en tu catálogo ni en tus habilidades registradas.' };
     }
@@ -195,50 +235,58 @@ function categorize(n, heading) {
   return null;
 }
 
-const TECH_SECTION = /especificacion|alcance|obligacion|requerimiento|entregable|anexotecnico|fichatecnica|condicionestecnicas|caracteristicas|componentes|niveldeservicio|soportetecnico/;
-const OTHER_SECTION = /capacidad|experiencia|habilitante|juridic|financier|organizacional|puntaje|ponderacion|evaluacion|garantia|formadepago/;
+const TECH_SECTION = /especificacion|alcance|obligacionesespecificas|obligacionesespeciales|obligacionestecnicas|requerimiento|entregable|anexotecnico|fichatecnica|condicionestecnicas|caracteristicas|componentes|niveldeservicio|soportetecnico/;
+const OTHER_SECTION = /obligacionesgenerales|obligacionesdelaentidad|obligacionesdelsupervisor|capacidad|experiencia|habilitante|juridic|financier|organizacional|puntaje|ponderacion|evaluacion|garantia|formadepago/;
 const TECH_RULES = CAT_RULES.filter(([k]) => ['team', 'sla', 'deliverables', 'tech', 'scope'].includes(k));
 const short = (t, n) => { t = t.replace(/^\(?[a-z0-9]{1,4}(?:\.\d{1,2}){0,3}[.)]\s+/i, '').trim(); if (t.length <= n) return t; const cut = t.slice(0, n); return cut.slice(0, Math.max(cut.lastIndexOf(' '), n - 60)) + '…'; };
 
+const numericHeavy = (t) => { const d = (t.match(/\d/g) || []).length; return d / Math.max(1, t.length) > 0.18 || /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b.*\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/.test(t); };
+
 /**
  * Exigencias del documento con categoría, ubicación y detalle.
- * En las secciones técnicas (especificaciones, alcance, obligaciones, entregables) agrupa cada numeral
- * con sus literales; en el resto toma las cláusulas que exigen algo (experiencia, indicadores, documentos, puntaje…).
+ * En las secciones técnicas (o en todo un anexo técnico) cada numeral es un ítem con sus literales, viñetas y
+ * líneas de lista como detalle; en el resto toma las cláusulas que exigen algo (experiencia, indicadores, documentos, puntaje…).
  */
-export function extractAsks(segments, { max = 45, perCategory = 10 } = {}) {
+export function extractAsks(segments, { max = 50, perCategory = 12, techDoc = false } = {}) {
   const cls = clauses(segments);
   const obj = findObject(segments); const objectNorm = obj ? normalize(obj.text).slice(0, 60) : '';
-  let heading = ''; let item = null;
+  let heading = techDoc ? 'ESPECIFICACIONES TECNICAS' : ''; let item = null;
   const found = [];
   const close = () => {
     if (!item) return;
-    const all = normalize(item.title + ' ' + item.details.join(' '));
+    const title = item.title.replace(/^\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+/, '').replace(/\s+\d{1,2}(?:\.\d{1,2}){1,5}\.?$/, '');
+    if (!item.details.length && (title.length < 30 && !ASK_SIGNAL.test(normalize(title)) || /:$/.test(title.trim()))) { item = null; return; } // título suelto sin contenido
+    if (title.length < 25 && item.details.length <= 1 && (item.details[0] || '').length < 60 && !ASK_SIGNAL.test(normalize(title))) { item = null; return; } // celda de tabla
+    const all = normalize(title + ' ' + item.details.join(' '));
     let cat = 'scope';
-    for (const [k, re] of TECH_RULES) if (re.test(normalize(item.title))) { cat = k; break; }
+    for (const [k, re] of TECH_RULES) if (re.test(normalize(title))) { cat = k; break; }
     if (cat === 'scope') for (const [k, re] of TECH_RULES) if (k !== 'scope' && re.test(all)) { cat = k; break; }
-    found.push({ category: cat, text: short(item.title, 240), details: item.details.slice(0, 8), loc: item.loc, score: 6 + Math.min(item.details.length, 4), key: normalize(item.title).slice(0, 80) });
+    found.push({ category: cat, text: short(title, 240), details: item.details.slice(0, 10), loc: item.loc, score: 6 + Math.min(item.details.length, 4), key: normalize(title).slice(0, 80) });
     item = null;
   };
   for (const c of cls) {
     const n = normalize(c.s);
-    // Encabezado: prefijo en mayúsculas (con o sin numeral). Si el resto de la cláusula es texto, el encabezado
-    // se registra y la cláusula se sigue evaluando.
-    const up = c.s.match(/^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+)?([A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9 ,;:/()–-]{6,})(?=\s+[A-ZÁÉÍÓÚÑ]?[a-záéíóúñ]|$)/);
-    const multi = /^\d{1,2}\.\d{1,2}(?:\.\d{1,2})*\.?\s/.test(c.s);
+    if (objectNorm && n.includes(objectNorm)) continue;
+    const numbered = /^\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+\S/.test(c.s);
+    // Encabezado en mayúsculas (con o sin numeral).
+    const up = c.s.match(/^(?:\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+)?([A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9 ,;:/()–.-]{6,})(?=\s+[A-ZÁÉÍÓÚÑ]?[a-záéíóúñ]|$)/);
     if (up && up[1].replace(/[^A-ZÁÉÍÓÚÑ]/g, '').length >= 6) {
       const rest = c.s.slice(up[0].length).trim();
-      if (rest.length < 25) { close(); heading = c.s; continue; }
-      if (multi || /^[A-ZÁÉÍÓÚÑ ]{12,}$/.test(up[1].trim())) { close(); heading = up[0]; }
-    } else if (multi && c.s.length < 120) { close(); heading = c.s; continue; }
-    if (objectNorm && n.includes(objectNorm)) continue;
+      if (rest.length < 25) { close(); heading = c.s; if (techDoc && numbered && TECH_SECTION.test(normalize(c.s).replace(/ /g, ''))) item = { title: c.s, details: [], loc: c.loc }; continue; }
+      if (numbered || /^[A-ZÁÉÍÓÚÑ ]{12,}$/.test(up[1].trim())) { close(); heading = up[0]; }
+    }
+    // Títulos de sección en minúsculas que cambian de contexto.
+    if (c.s.length < 110 && /^(?:\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+)?obligaciones\s+(?:generales|del contratista|de la entidad|del supervisor|de las partes|de la [a-záéíóúñ]+|del [a-záéíóúñ]+)\b/i.test(c.s) && !/especial|especific|tecnic/i.test(c.s)) { close(); heading = 'OBLIGACIONES GENERALES'; continue; }
+    if (c.s.length < 110 && /^(?:\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+)?obligaciones\s+(?:especiales|especificas|específicas|tecnicas|técnicas)\b/i.test(c.s)) { close(); heading = 'OBLIGACIONES ESPECIFICAS'; continue; }
     const hn = normalize(heading).replace(/ /g, '');
-    const inTech = TECH_SECTION.test(hn) && !OTHER_SECTION.test(hn);
+    const inTech = (techDoc || TECH_SECTION.test(hn)) && !OTHER_SECTION.test(hn);
     if (inTech) {
       if (BOILER.test(n) || PROCEDURE.test(n)) continue;
-      if (/^\d{1,2}\.\s/.test(c.s)) { close(); item = { title: c.s, details: [], loc: c.loc }; continue; }
-      if (item) { if (item.details.length < 12) item.details.push(short(c.s, 170)); continue; }
-      // Sección técnica sin numerales: cada cláusula con exigencia es un ítem.
-      if (!ASK_SIGNAL.test(n) && !/\b\d+\b/.test(n)) continue;
+      if (numbered) { close(); item = { title: c.s, details: [], loc: c.loc }; continue; }
+      if (numericHeavy(c.s)) continue; // filas de inventario o tablas de códigos
+      if (item) { if (item.details.length < 14) item.details.push(short(c.s, 170)); continue; }
+      const listItem = c.s.length <= 160 && !/[.;:]$/.test(c.s.trim()) && /alcance|especificacion|componente|requerimiento|incluye|comprende/.test(hn + ' ' + n);
+      if (!ASK_SIGNAL.test(n) && !/\b\d+\s*(usuarios?|licencias?|horas|dias|meses|anos|gb|tb|%)\b/.test(n) && !listItem) continue;
       let cat = 'scope'; for (const [k, re] of TECH_RULES) if (re.test(n)) { cat = k; break; }
       found.push({ category: cat, text: short(c.s, 240), details: [], loc: c.loc, score: 4, key: n.slice(0, 80) });
       continue;
@@ -247,7 +295,6 @@ export function extractAsks(segments, { max = 45, perCategory = 10 } = {}) {
     if (BOILER.test(n) || PROCEDURE.test(n)) continue;
     const cat = categorize(n, heading);
     if (!cat) continue;
-    // Filtros por tipo: solo lo que el proponente debe cumplir o aportar.
     if (cat === 'financial' && /consorci|union(es)? temporal/.test(n)) continue;
     if (cat === 'financial' && !(/liquidez|endeudamiento|cobertura de intereses|\broe\b|\broa\b|rentabilidad|capital de trabajo|patrimonio/.test(n) && /\d/.test(n))) continue;
     if (cat === 'legal' && !/proponente|oferente|propuesta|oferta/.test(n)) continue;
@@ -273,10 +320,10 @@ export function extractAsks(segments, { max = 45, perCategory = 10 } = {}) {
 }
 
 /** Formatos que la entidad exige diligenciar («FORMATO 1 - CARTA DE PRESENTACIÓN…»). */
-export function extractFormats(segments) {
+export function extractFormats(segments, { anexos = false } = {}) {
   const t = (segments || []).map((x) => tidy(x.text)).join(' | ');
   const out = []; const seen = new Set();
-  for (const m of t.matchAll(/\b(?:FORMATO|ANEXO)\s*(?:N[°ºo.]*\s*)?(\d{1,2}[A-Z]?)\s*[-–:.]\s*([A-ZÁÉÍÓÚÑ][^|\n]{4,110}?)(?=\s*(?:\||FORMATO|ANEXO|Entidad|Proceso|Señores|Ciudad|$))/gi)) {
+  for (const m of t.matchAll(anexos ? /\b(?:FORMATO|ANEXO)\s*(?:N[°ºo.]*\s*)?(\d{1,2}[A-Z]?)\s*[-–:.]\s*([A-ZÁÉÍÓÚÑ][^|\n]{4,110}?)(?=\s*(?:\||FORMATO|ANEXO|Entidad|Proceso|Señores|Ciudad|$))/gi : /\bFORMATO\s*(?:N[°ºo.]*\s*)?(\d{1,2}[A-Z]?)\s*[-–:.]\s*([A-ZÁÉÍÓÚÑ][^|\n]{4,110}?)(?=\s*(?:\||FORMATO|ANEXO|Entidad|Proceso|Señores|Ciudad|$))/g)) {
     const title = m[2].replace(/\s+/g, ' ').replace(/\s+Ciudad\b.*$/, '').replace(/(\bDEL\s+PROPONENTE)(\s+PROPONENTE)+$/i, '$1').replace(/(?<!\bDEL)\s+PROPONENTE$/i, '').trim();
     const key = m[1] + normalize(title).slice(0, 30);
     if (seen.has(key)) continue; seen.add(key);
@@ -317,9 +364,10 @@ export function heuristicDocSummary(doc, profile = {}) {
 
   const idx = profileIndex(profile);
   const fname = normalize(doc.filename);
-  let asks = doc.kind === 'soporte' ? [] : extractAsks(segments).map((a) => ({ ...a, match: matchAsk({ ...a, text: a.text + ' ' + (a.details || []).join(' ') }, profile, idx) }));
+  const techDoc = /anexo tecnico|especificaciones? tecnicas?|ficha tecnica|requerimientos? tecnicos?|condiciones tecnicas/.test(fname);
+  let asks = doc.kind === 'soporte' ? [] : extractAsks(segments, { techDoc }).map((a) => ({ ...a, match: matchAsk({ ...a, text: a.text + ' ' + (a.details || []).join(' ') }, profile, idx) }));
   // Formatos: cada uno es un documento que debes diligenciar y firmar.
-  const formats = doc.kind === 'soporte' ? [] : extractFormats(segments);
+  const formats = doc.kind === 'soporte' ? [] : extractFormats(segments, { anexos: /formato/.test(fname) });
   for (const f of formats) {
     const fn = normalize(f.title);
     const cat = /experiencia/.test(fn) ? 'experience' : /economic|precio/.test(fn) ? 'terms' : 'legal';
@@ -339,7 +387,7 @@ export function heuristicDocSummary(doc, profile = {}) {
 
   // Resumen en prosa: qué es, qué se contrata y qué concentra el documento.
   const topCats = ASK_CATEGORIES.filter(([k]) => byCat[k]).sort((a, b) => byCat[b[0]] - byCat[a[0]]).slice(0, 3).map(([, l]) => l.toLowerCase());
-  const lead = sents.filter((x, i) => /objeto|contratar|adquirir|adquisicion|suministro|prestacion|alcance|renovacion|licenciamiento/.test(norms[i]) && !BOILER.test(norms[i])).slice(0, 2).map((x) => x.s.slice(0, 260));
+  const lead = sents.filter((x, i) => !/objeto de la entidad|mision|funciones de la/.test(norms[i]) && /objeto|contratar|adquirir|adquisicion|suministro|prestacion|alcance|renovacion|licenciamiento/.test(norms[i]) && !BOILER.test(norms[i])).slice(0, 2).map((x) => x.s.slice(0, 260));
   const parts = [];
   if (object) parts.push(`Se contrata: ${object.text.slice(0, 300)}.`); else if (lead.length && !formats.length && !risks.length) parts.push(lead.join(' '));
   if (formats.length) parts.push(`Trae ${formats.length} formato(s) para la oferta: ${formats.map((f) => f.title.toLowerCase()).slice(0, 6).join('; ')}.`);
