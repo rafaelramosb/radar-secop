@@ -129,3 +129,11 @@ Resultado en producción (Vercel): 29/29 (F01–F14), 34/34 (piloto, etapas, ofe
 - Con IA el resumen sigue el mismo esquema y se valida (categorías, estados, ubicaciones y productos del catálogo); sin IA lo hace el motor de reglas.
 - Word 97-2003 (.doc), también dentro de ZIP, ahora se lee; si no tiene texto legible, se describe por su nombre.
 - Prueba con el pliego real del Aeropuerto Matecaña (72 páginas): objeto exacto, 15 exigencias técnicas con literales, indicadores comparados, 9 documentos por aportar y 6 formatos. Pruebas unitarias: 34/34.
+
+## v8 · 3 dic 2026 · Resúmenes v5, cruce más estricto y pausa respetada
+
+- PDF unido en líneas lógicas; membretes, direcciones y «Página X de Y» repetidos fuera. En anexos técnicos cada numeral es una exigencia con sus literales; los rótulos de tabla («Marca y Modelo») se completan con su dato.
+- El cruce con el perfil ignora palabras funcionales («con», «los», «del») y una palabra suelta solo cuenta como «Parcial» si está en el **nombre** del producto del catálogo o si coinciden dos o más palabras con habilidades, actividad o certificaciones. Ejemplo DIAN (mantenimiento de infraestructura IBM) frente a un perfil de analítica: antes «75 parciales», ahora la mayoría «No está en tu perfil», que es lo correcto.
+- Corrección: una pausa o un «no viable» registrado mientras el análisis termina ya no se sobrescribe con «Informe disponible».
+- Móvil: el kit de presentación con enlaces largos ya no desborda la ficha (390 px sin desplazamiento horizontal).
+- Regresión en producción: e2e 29/29, automatización 34/34, unitarias 37/37, sin errores de JavaScript.
