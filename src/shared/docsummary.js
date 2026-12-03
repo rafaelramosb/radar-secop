@@ -8,7 +8,7 @@
 // Compartido por el servidor (respaldo cuando la IA no está disponible), el navegador y las pruebas.
 import { normalize } from './affinity.js';
 
-export const SUMMARY_VERSION = 3;
+export const SUMMARY_VERSION = 4;
 
 /** Categorías de exigencias, en el orden en que se muestran. */
 export const ASK_CATEGORIES = [
@@ -116,7 +116,10 @@ const ASK_SIGNAL = /\b(debe|deberan?|deber[aá]|se requiere|requerid[oa]s?|exige
 const PROCEDURE = /manifestacion de interes|audiencia|observaciones (al|a los|sobre)|cronograma|sorteo|expedicion de adendas|veedur|convocatoria limitada|mipyme|oferta electronica|en el secop|plataforma (del )?secop|propuesta (electronica|en linea)/;
 const BOILER = /\((carrera|calle)\b|objeto de la entidad|se encuentran en el numeral|\bpiso \d|\bedificio\b|\bcarrera \d|\bcalle \d|sotano|gestion ambiental|seguridad y salud en el trabajo|\bsst\b|residuos|recursos naturales|ahorr(ar|o) (de )?(agua|energia)|constitucion|lealtad y buena fe|obligaciones generales|legislacion aplicable|protocolo de fallas|respuestas? a los tickets|primeros auxilios|confidencialidad|reservad[oa]s?|cedula de ciudadania|\bsigla\b|correo electronico|secop ii|colombia compra eficiente|indisponibilidad|falla (general|particular)|ley \d|decreto \d|articulo \d|codigo civil|ministerio publico|supervisor (y|o) (el )?interventor|facultad de modificar|multas?\b|clausula penal|caducidad|terminacion unilateral|liquidacion del contrato|pacto de integridad|seguridad aeroportuaria|habeas data|tratamiento de datos personales|domicilio contractual/;
 const STOP = new Set(('para como entre sobre desde hasta segun dentro donde cuando cada todo toda todos todas este esta estos estas dicho dicha mismo misma deben debera deberan debe sera seran podra contrato contratista entidad proponente oferta ofertas proceso numero articulo pliego documento anexo cual cuales tiene tienen sido ello caso servicio servicios minimo maximo durante cobertura vigencia mediante parte partes forma acuerdo traves solo sean sera haya hayan cumplir incluir realizar garantizar contar presentar acreditar entregar todos cuenta caso '
-  + 'datos informacion solucion sistema sistemas gestion actividades actividad necesarias necesario requerido requeridos requerida tecnico tecnica tecnicos especializado especializada proyecto proyectos objeto alcance condiciones relacion relacionados aquellos aquellas otros otras general generales especifica especifico nivel niveles calidad').split(' '));
+  + 'datos informacion solucion sistema sistemas gestion actividades actividad necesarias necesario requerido requeridos requerida tecnico tecnica tecnicos especializado especializada proyecto proyectos objeto alcance condiciones relacion relacionados aquellos aquellas otros otras general generales especifica especifico nivel niveles calidad '
+  // Palabras funcionales: no dicen nada del perfil y producían cruces falsos («con», «los», «del»).
+  + 'del los las con una uno unos unas que por sus nos les mas pero sin ser hay fue han muy ese esa esos esas aqui alli asi tal tan cual son estan esta estado estados dos tres cuatro cinco seis siete ocho nueve diez primer primera segundo segunda cada actual actualmente cantidad marca caracteristica caracteristicas ante bajo tras toda dar hacer haber debe tener lugar dia dias mes meses ano anos hora horas vez veces sitio sitios '
+  + 'the and for with from that this are was not all any per its our your into other via').split(' '));
 
 // Variantes que significan lo mismo para el cruce con el perfil.
 const SYN = { dashboards: 'tablero', dashboard: 'tablero', tableros: 'tablero', cloud: 'nube', analytics: 'analitica', analitico: 'analitica', analiticos: 'analitica', bi: 'inteligencia', business: 'inteligencia', intelligence: 'inteligencia', licencias: 'licencia', licenciamiento: 'licencia', capacitaciones: 'capacitacion', formacion: 'capacitacion', entrenamiento: 'capacitacion', training: 'capacitacion', soporte: 'soporte', support: 'soporte', datawarehouse: 'bodega', warehouse: 'bodega', lago: 'lake', lakehouse: 'lake', etl: 'integracion', integraciones: 'integracion', pipelines: 'integracion', pronostico: 'prediccion', pronosticos: 'prediccion', predictivo: 'prediccion', predictiva: 'prediccion', forecasting: 'prediccion', modelos: 'modelo', machine: 'aprendizaje', learning: 'aprendizaje', ia: 'artificial', ai: 'artificial', azure: 'azure', aws: 'aws', gcp: 'google', mineria: 'mineria' };
@@ -254,7 +257,9 @@ export function extractAsks(segments, { max = 50, perCategory = 12, techDoc = fa
   const found = [];
   const close = () => {
     if (!item) return;
-    const title = item.title.replace(/^\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+/, '').replace(/\s+\d{1,2}(?:\.\d{1,2}){1,5}\.?$/, '');
+    let title = item.title.replace(/^\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+/, '').replace(/\s+\d{1,2}(?:\.\d{1,2}){1,5}\.?$/, '');
+    // Rótulo de tabla («Marca y Modelo», «Cantidad»): el dato real está en la primera línea de detalle.
+    if (item.details.length && /^(marca|modelo|marca y modelo|cantidad|caracteristicas?|descripcion|referencia|tipo|especificaciones?)( (y|del|de la|de los) [a-z ]{3,30})?$/.test(normalize(title))) title = `${title}: ${item.details.shift()}`;
     if (!item.details.length && (title.length < 30 && !ASK_SIGNAL.test(normalize(title)) || /:$/.test(title.trim()))) { item = null; return; } // título suelto sin contenido
     if (title.length < 25 && item.details.length <= 1 && (item.details[0] || '').length < 60 && !ASK_SIGNAL.test(normalize(title))) { item = null; return; } // celda de tabla
     const all = normalize(title + ' ' + item.details.join(' '));

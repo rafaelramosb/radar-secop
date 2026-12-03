@@ -65,3 +65,17 @@ test('extractAsks ignora reglas del portal y encabezados repetidos', () => {
   ]);
   assert.equal(asks.length, 0);
 });
+
+test('el cruce con el perfil ignora palabras funcionales', async () => {
+  const { matchAsk } = await import('../src/shared/docsummary.js');
+  const profile = { catalog: [{ name: 'Modelos Analíticos', description: 'Modelos de los datos con analítica del negocio' }] };
+  const m = matchAsk({ category: 'tech', text: 'Marca y Modelo IBM FlashCore Module con los switches del sitio' }, profile);
+  assert.notEqual(m.status, 'yes');
+  assert.ok(!/\b(con|los|del)\b/.test(m.note), m.note);
+});
+
+test('anexo técnico: un rótulo de tabla se completa con su dato', () => {
+  const segs = [{ loc: 'Página 20', text: '5.2.1 Marca y Modelo\nIBM Storage Networking SAN256B-8 con puertos de 32 Gbps\nCantidad cuatro (4), dos por sitio, con licencias de puertos activas' }];
+  const asks = extractAsks(segs, { techDoc: true });
+  assert.ok(asks.some((a) => /^Marca y Modelo: IBM Storage/.test(a.text)), JSON.stringify(asks));
+});

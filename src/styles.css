@@ -277,6 +277,8 @@ table.t th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; 
 .offer-box { border: 2px solid var(--appr); border-radius: var(--r); padding: 14px 16px; background: var(--appr-soft); }
 .offer-box.approved, .offer-box.submitted { border-color: var(--ok); background: var(--ok-soft); }
 .kit { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.kit > li { min-width: 0; overflow-wrap: anywhere; }
+.ask-row, .doc-object { min-width: 0; overflow-wrap: anywhere; }
 
 /* ===== Recorrido del proceso: etapas y siguiente paso ===== */
 .journey { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; }
