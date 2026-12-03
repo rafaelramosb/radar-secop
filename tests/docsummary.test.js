@@ -79,3 +79,10 @@ test('anexo técnico: un rótulo de tabla se completa con su dato', () => {
   const asks = extractAsks(segs, { techDoc: true });
   assert.ok(asks.some((a) => /^Marca y Modelo: IBM Storage/.test(a.text)), JSON.stringify(asks));
 });
+
+test('una palabra suelta de la descripción de un producto no basta para un cruce parcial', async () => {
+  const { matchAsk } = await import('../src/shared/docsummary.js');
+  const profile = { catalog: [{ name: 'CALA AML (Prevención del lavado de dinero)', description: 'Monitoreo transaccional en modo activo para entidades financieras' }, { name: 'Licencias IBM SPSS Statistics', description: 'Licenciamiento y soporte' }] };
+  assert.equal(matchAsk({ category: 'tech', text: 'Dos cuchillas de procesamiento funcionando en modo activo redundantes' }, profile).status, 'no');
+  assert.equal(matchAsk({ category: 'tech', text: 'Cobertura para los productos IBM instalados' }, profile).status, 'partial');
+});

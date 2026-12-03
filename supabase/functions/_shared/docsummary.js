@@ -8,7 +8,7 @@
 // Compartido por el servidor (respaldo cuando la IA no está disponible), el navegador y las pruebas.
 import { normalize } from './affinity.js';
 
-export const SUMMARY_VERSION = 4;
+export const SUMMARY_VERSION = 5;
 
 /** Categorías de exigencias, en el orden en que se muestran. */
 export const ASK_CATEGORIES = [
@@ -145,7 +145,7 @@ export function findObject(segments) {
 
 // ---------- Cruce con el perfil ----------
 function profileIndex(profile = {}) {
-  const items = (profile.catalog || []).filter((c) => c && c.name).map((c) => ({ name: c.name, toks: new Set(tokens(`${c.name} ${c.description || ''} ${c.category || ''}`)) }));
+  const items = (profile.catalog || []).filter((c) => c && c.name).map((c) => ({ name: c.name, nameToks: new Set(tokens(c.name)), toks: new Set(tokens(`${c.name} ${c.description || ''} ${c.category || ''}`)) }));
   const fields = [
     ['palabras clave', profile.keywords], ['actividad', profile.activity], ['certificaciones', profile.certifications],
     ['equipo', profile.team_info], ['experiencia', `${profile.experience || ''} ${profile.experience_evidence || ''}`], ['capacidad', profile.capacity],
@@ -189,14 +189,18 @@ export function matchAsk(ask, profile = {}, idx = profileIndex(profile)) {
         const hit = t.filter((w) => it.toks.has(w));
         const strong = hit.filter((w) => !WEAK.has(w));
         const sc = strength(hit);
-        if (!best || sc > best.sc) best = { name: it.name, hit, strong, sc };
+        const inName = strong.filter((w) => it.nameToks.has(w)).length;
+        if (!best || sc > best.sc || (sc === best.sc && inName > best.inName)) best = { name: it.name, hit, strong, sc, inName };
       }
       if (best && best.strong.length >= 2 && best.sc >= 2.5) return { status: 'yes', by: best.name, note: `Relacionado por: ${best.hit.slice(0, 5).join(', ')}.` };
       if (best && best.strong.length === 1 && best.sc >= 2) return { status: 'partial', by: best.name, note: `Relación parcial con ${best.name} (${best.hit.slice(0, 4).join(', ')}): confirma que lo cubres.` };
       const fieldHits = idx.fields.map((f) => ({ label: f.label, hit: t.filter((w) => f.toks.has(w) && !WEAK.has(w)) })).sort((a, b) => b.hit.length - a.hit.length)[0];
-      if ((best && best.strong.length >= 1) || (fieldHits && fieldHits.hit.length >= 1)) {
-        const by = best?.strong.length ? best.name : fieldHits.label;
-        const words = best?.strong.length ? best.strong : fieldHits.hit;
+      // Una sola palabra en común solo cuenta si está en el nombre del producto (no en su descripción),
+      // o si al menos dos palabras coinciden con tus habilidades, actividad o certificaciones.
+      const nameHit = best && best.strong.length >= 1 && best.inName >= 1;
+      if (nameHit || (fieldHits && fieldHits.hit.length >= 2)) {
+        const by = nameHit ? best.name : fieldHits.label;
+        const words = nameHit ? best.strong : fieldHits.hit;
         return { status: 'partial', by, note: `Relación parcial con ${by} (${words.slice(0, 3).join(', ')}): confirma que lo cubres.` };
       }
       return { status: 'no', by: '', note: 'No aparece en tu catálogo ni en tus habilidades registradas.' };
