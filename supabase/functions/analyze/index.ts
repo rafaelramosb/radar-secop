@@ -40,7 +40,8 @@ async function headBytes(path: string): Promise<Uint8Array | null> {
 }
 
 async function setStage(caseId: string, status: string, note: string) {
-  await admin().from('cases').update({ status, stage_note: note.slice(0, 900), last_activity_at: new Date().toISOString() }).eq('id', caseId);
+  // Una pausa o un «no viable» que la empresa registró mientras se analizaba prevalece sobre la etapa del análisis.
+  await admin().from('cases').update({ status, stage_note: note.slice(0, 900), last_activity_at: new Date().toISOString() }).eq('id', caseId).not('status', 'in', '(paused,discarded)');
 }
 
 async function loadDocs(caseRow: Record<string, any>): Promise<Doc[]> {
@@ -446,7 +447,7 @@ async function processCase(caseRow: Record<string, any>) {
 
   // Si llegaron documentos o soportes mientras se analizaba, el caso vuelve solo a la cola.
   const { count: newer } = await db.from('case_documents').select('id', { count: 'exact', head: true }).eq('case_id', caseRow.id).gt('created_at', new Date(started).toISOString());
-  if (newer) await db.from('cases').update({ status: 'queued', queued_at: new Date().toISOString(), stage_note: 'Nuevos archivos cargados: se analiza de nuevo' }).eq('id', caseRow.id);
+  if (newer) await db.from('cases').update({ status: 'queued', queued_at: new Date().toISOString(), stage_note: 'Nuevos archivos cargados: se analiza de nuevo' }).eq('id', caseRow.id).not('status', 'in', '(paused,discarded)');
   await db.from('notifications').upsert({
     user_id: caseRow.user_id, kind: 'analysis', process_id: caseRow.process_id,
     title: `${v.verdict}: ${String(row.nombre_del_procedimiento || caseRow.process_id).slice(0, 240)}`,
